@@ -16,6 +16,8 @@ import sys
 import traceback
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import contextlib
+
 from flagsmith_api import Api, FlagsmithApiError  # noqa: E402
 
 ROOT = pathlib.Path(
@@ -64,6 +66,18 @@ def write_private(path: pathlib.Path, text: str) -> None:
     os.chmod(path, 0o600)  # an older file may still have a looser mode
     with os.fdopen(fd, "w") as handle:
         handle.write(text)
+
+
+def hand_back() -> None:
+    """Give the files this job wrote to the repo's owner.
+
+    On Linux the seed container runs as root, so its files are root-owned. docker compose
+    reads .flagsmith/keys.env on the host as the user, and a root-owned 0600 file breaks it.
+    """
+    owner = ROOT.stat()
+    for path in [STATE, *STATE.rglob("*"), ROOT / "flagsmith_flags.txt"]:
+        with contextlib.suppress(OSError):
+            os.chown(path, owner.st_uid, owner.st_gid)
 
 
 def read_env_file(path: pathlib.Path) -> dict[str, str]:
@@ -197,6 +211,7 @@ def main() -> None:
         '  Try it:     curl -s localhost:8080/ask --data-urlencode "q=What can you do?"\n'
         "  Flip it:    python starter/flip.py llm_model smart     (or use the dashboard)\n"
     )
+    hand_back()
     print(
         f"seed ok: {len(FLAGS)} flags, segment beta, 2 webhooks, "
         f"{len(METRICS)} metrics, draft experiment {EXPERIMENT}, keys in {keys}"
@@ -217,6 +232,7 @@ if __name__ == "__main__":
                     os.environ.get("FLAGSMITH_SERVER_KEY", "\0"), "ser.****"
                 )
             )
+            hand_back()
         except OSError:
             pass
         print(f"seed failed (unexpected). Trace: {log}", file=sys.stderr)
