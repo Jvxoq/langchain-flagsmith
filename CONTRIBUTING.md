@@ -5,7 +5,7 @@
 Install [uv](https://docs.astral.sh/uv/). Python 3.10 or newer works. CI uses 3.12.
 
 ```bash
-git clone <this repo url> langchain-flagsmith && cd langchain-flagsmith
+git clone https://github.com/Jvxoq/langchain-flagsmith.git langchain-flagsmith && cd langchain-flagsmith
 uv sync --all-extras
 ```
 

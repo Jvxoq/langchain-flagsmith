@@ -13,7 +13,7 @@ The starter in this repo runs a self-hosted Flagsmith and two sample agents with
 You need Docker, `curl` and [uv](https://docs.astral.sh/uv/). No account and no model key are needed.
 
 ```bash
-git clone <this repo url> langchain-flagsmith && cd langchain-flagsmith
+git clone https://github.com/Jvxoq/langchain-flagsmith.git langchain-flagsmith && cd langchain-flagsmith
 ./start.sh
 curl -s localhost:8080/ask --data-urlencode "q=What can you do?"
 ```
