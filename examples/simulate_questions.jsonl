@@ -1,0 +1,20 @@
+{"question": "What is a feature flag in Flagsmith?", "reference": "A switch that turns a feature on or off, with an optional value, without a deploy."}
+{"question": "What is an Environment in Flagsmith?", "reference": "A separate set of flag states, such as development or production, inside a project."}
+{"question": "What is a Segment?", "reference": "A group of identities picked by rules on traits, e.g. role equals beta."}
+{"question": "What is a Trait?", "reference": "A key and value stored on an identity, used by segments to target users."}
+{"question": "What is an Identity?", "reference": "A user id that Flagsmith keeps traits and flag overrides for."}
+{"question": "What is a multivariate flag?", "reference": "A flag with several string values, each given a percentage of users."}
+{"question": "What is remote config?", "reference": "A flag value, such as a string or number, that the app reads at run time."}
+{"question": "How does local evaluation work?", "reference": "The server-side SDK downloads the environment document and evaluates flags in-process, with no call per request."}
+{"question": "What is a server-side key?", "reference": "A secret key starting with ser. that lets a server SDK read the environment document."}
+{"question": "What is a client-side key?", "reference": "A public environment key used by browser and mobile SDKs to read flags for one identity."}
+{"question": "What is a prerequisite flag?", "reference": "A flag that must be on for another flag to be on."}
+{"question": "What is an identity override?", "reference": "A flag state set for one identity that beats segment and default values."}
+{"question": "What is a Flagsmith experiment?", "reference": "A test that splits users across variants of a multivariate flag and scores metrics."}
+{"question": "What is an exposure event?", "reference": "An event that records a user saw a variant, sent so results count only exposed users."}
+{"question": "What does the rollout percentage do?", "reference": "It sets what share of users get the new value, picked by a stable hash of the identity."}
+{"question": "What is a webhook in Flagsmith?", "reference": "An HTTP call Flagsmith sends to a URL when a flag changes."}
+{"question": "What are tags used for?", "reference": "Labels on flags used to group, filter and mark flags."}
+{"question": "What is the difference between a flag and a toggle?", "reference": "The toggle is the on/off state. The flag also holds a value and rules."}
+{"question": "Can Flagsmith be self-hosted?", "reference": "Yes, with Docker, Kubernetes or a Postgres-backed install of the open-source server."}
+{"question": "What is the offline mode in the Python SDK?", "reference": "The SDK reads flags from a local environment document and never calls the API."}

@@ -1,0 +1,7 @@
+agent_enabled
+llm_model
+llm_params
+system_prompt
+tool_search_docs
+tool_get_time
+gateway_ready

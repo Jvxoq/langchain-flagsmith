@@ -1,0 +1,506 @@
+"""AgentFlags: the client lifecycle. Flag reads are memory lookups. Network work runs in threads."""
+
+from __future__ import annotations
+
+import atexit
+import contextlib
+import os
+import threading
+import time
+import uuid
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, TypeVar
+from urllib.parse import urljoin
+
+import requests
+from flagsmith import Flagsmith
+from flagsmith.flagsmith import DEFAULT_API_URL
+from flagsmith.version import __version__ as SDK_VERSION
+
+from langchain_flagsmith import guard, lkg, webhook
+from langchain_flagsmith.catalog import BadRef, Catalog, Fixed, Open
+from langchain_flagsmith.errors import (
+    ConfigError,
+    FlagsNotReady,
+    WarnOnce,
+    cause_text,
+    package_version,
+)
+from langchain_flagsmith.experiments import Experiments, build_client
+from langchain_flagsmith.runconfig import (
+    FLAG_ENABLED,
+    FLAG_MODEL,
+    FLAG_PARAMS,
+    FLAG_PROMPT,
+    TOOL_PREFIX,
+    RunConfig,
+    read_run_config,
+    tool_flag,
+)
+from langchain_flagsmith.surface import AdapterMethods
+from langchain_flagsmith.usage import UsageCounter
+
+__all__ = ["AgentFlags", "Catalog", "Fixed", "Open", "RunConfig"]
+
+T = TypeVar("T")
+
+STALE_AFTER_INTERVALS = 3
+_VALUE_FLAGS = frozenset({FLAG_ENABLED, FLAG_MODEL, FLAG_PARAMS, FLAG_PROMPT})
+_IDENTITY_PATHS = (
+    ("context", "user_id"),
+    ("configurable", "user_id"),
+    ("config", "configurable", "user_id"),
+    ("server_info", "user", "identity"),
+)
+
+
+def _now() -> float:
+    return time.monotonic()
+
+
+class HttpTransport:
+    """The only code that talks to Flagsmith. Tests swap it for `FakeFlagsmith`."""
+
+    def __init__(self, api_url: str, environment_key: str, timeout: float):
+        self._api_url = api_url if api_url.endswith("/") else api_url + "/"
+        self._headers = {"X-Environment-Key": environment_key}
+        self._timeout = timeout
+
+    def fetch_document(self) -> dict[str, Any]:
+        response = requests.get(
+            urljoin(self._api_url, "environment-document/"),
+            headers=self._headers,
+            timeout=self._timeout,
+        )
+        response.raise_for_status()
+        return response.json()
+
+    def send_usage(self, counts: dict[str, int]) -> None:
+        response = requests.post(
+            urljoin(self._api_url, "analytics/flags/"),
+            json=counts,
+            headers=self._headers,
+            timeout=self._timeout,
+        )
+        response.raise_for_status()
+
+
+class _Document:
+    def __init__(self, document: dict[str, Any]):
+        self._document = document
+
+    def get_environment(self) -> Any:
+        return self._document
+
+
+@dataclass(frozen=True)
+class _Snapshot:
+    """One Environment Document and the SDK evaluator built from it. Swapped on each refresh."""
+
+    evaluator: Flagsmith
+    flag_names: frozenset[str]
+    source: str
+
+    @classmethod
+    def build(cls, document: dict[str, Any], source: str) -> _Snapshot:
+        names = frozenset(state["feature"]["name"] for state in document["feature_states"])
+        evaluator = Flagsmith(offline_mode=True, offline_handler=_Document(document))
+        return cls(evaluator, names, source)
+
+    @property
+    def read_names(self) -> list[str]:
+        return [n for n in self.flag_names if n in _VALUE_FLAGS or n.startswith(TOOL_PREFIX)]
+
+
+def _dig(obj: Any, path: tuple[str, ...]) -> Any:
+    for key in path:
+        obj = obj.get(key) if isinstance(obj, Mapping) else getattr(obj, key, None)
+        if obj is None:
+            return None
+    return obj
+
+
+class AgentFlags(AdapterMethods):
+    def __init__(
+        self,
+        environment_key: str,
+        *,
+        api_url: str = DEFAULT_API_URL,
+        catalog: Catalog | None = None,
+        identify: Callable[[Any], tuple[str | None, dict[str, Any]]] | None = None,
+        experiments: bool = False,
+        auto_metrics: bool = True,
+        refresh_interval: float = 60,
+        webhook_secret: str | None = None,
+        lkg_path: str | os.PathLike[str] | None = "auto",
+        usage_counts: bool = True,
+        request_timeout: float = 3,
+    ):
+        _validate(
+            environment_key,
+            api_url,
+            catalog,
+            identify,
+            refresh_interval,
+            request_timeout,
+            webhook_secret,
+        )
+        self.catalog = catalog
+        self.experiments = experiments
+        self.auto_metrics = auto_metrics
+        self.refresh_interval = refresh_interval
+        self._api_url = api_url
+        self._identify = identify
+        self._webhook_secret = webhook_secret
+        self._usage_counts = usage_counts
+        self._lkg_path = (
+            lkg.default_path(environment_key)
+            if lkg_path == "auto"
+            else None
+            if lkg_path is None
+            else Path(lkg_path)
+        )
+        self._transport = HttpTransport(api_url, environment_key, request_timeout)
+        self._warn = WarnOnce()
+        self._experiments: Experiments | None = (
+            Experiments(build_client(environment_key, api_url), auto_metrics=auto_metrics)
+            if experiments
+            else None
+        )
+        self._start_lock = threading.Lock()
+        self._expected_tools: list[str] = []
+        self._snapshot: _Snapshot | None = None
+        self._last_refresh: float | None = None
+        self._started_at: float | None = None
+        self._last_error: str | None = None
+        self._reset_runtime()
+
+    def _reset_runtime(self) -> None:
+        """Fresh threads and events. Runs at construction and again in a forked child."""
+        self._pid = os.getpid()
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._ready = threading.Event()
+        if self._snapshot is not None and self._snapshot.source == "network":
+            self._ready.set()
+        self._usage = (
+            UsageCounter(lambda counts: self._transport.send_usage(counts))
+            if self._usage_counts
+            else None
+        )
+
+    def run_config(
+        self, identifier: str | None = None, traits: Mapping[str, Any] | None = None
+    ) -> RunConfig:
+        """Read every flag once into a RunConfig. A memory lookup: it never waits on the network."""
+        self._ensure_started()
+        self._warn_if_stale()
+        if self.experiments and not identifier:
+            self._warn(
+                "identifier",
+                "missing",
+                code="LFS013",
+                what="a run has no identifier while experiments=True, so it gets no variant",
+                fix="make identify return a stable user id, or an anonymous id from a cookie",
+            )
+        snapshot = self._snapshot
+        if snapshot is None:
+            default = self.catalog.default if self.catalog else None
+            return RunConfig(default, {}, None, {}, True, {}, "fallback", [])
+        flags = (
+            snapshot.evaluator.get_identity_flags(identifier, dict(traits or {}))
+            if identifier
+            else snapshot.evaluator.get_environment_flags()
+        )
+        config = read_run_config(
+            flags, snapshot.flag_names, self.catalog, self._warn, snapshot.source
+        )
+        config = replace(
+            config, run_id=uuid.uuid4().hex, identifier=identifier, traits=dict(traits or {})
+        )
+        if self._usage:
+            self._usage.record(snapshot.read_names)
+        return config
+
+    def identify_run(self, ctx: Any) -> tuple[str | None, dict[str, Any]]:
+        """The run's identifier and traits (B3). Without `identify`, look in the usual places."""
+        if self._identify:
+            return self._identify(ctx)
+        for path in _IDENTITY_PATHS:
+            if (value := _dig(ctx, path)) is not None:
+                traits = _dig(ctx, (*path[:-1], "traits"))
+                return str(value), dict(traits) if isinstance(traits, Mapping) else {}
+        return None, {}
+
+    def expect_tools(self, tool_names: Iterable[str]) -> None:
+        """Say which tools the app has, so a tool with no flag is reported (LFS010)."""
+        self._expected_tools = list(dict.fromkeys(tool_names))
+        if self._snapshot is not None and self._snapshot.source == "network":
+            self._warn_missing_flags()
+
+    def wait_ready(self, timeout: float = 5.0, strict: bool = False) -> bool:
+        """For scripts and tests. Blocks until the first fetch from the network lands."""
+        self._ensure_started()
+        if self._ready.wait(timeout):
+            return True
+        what = f"flags not loaded from {self._api_url} after {timeout}s"
+        details = {
+            "cause": self._last_error or "no answer yet",
+            "context": (
+                f"langchain-flagsmith {package_version()}, flagsmith {SDK_VERSION}, "
+                f"env FLAGSMITH_SERVER_KEY=ser.****, refresh {self.refresh_interval}s"
+            ),
+            "recovery": "reads use fallback values; nothing was sent (side effects: none); "
+            "safe to retry",
+            "fix": f"check Flagsmith with curl -sf {self._health_url()}, then rerun",
+        }
+        if strict:
+            raise FlagsNotReady(what, **details)
+        self._warn("flags", "not ready", code="LFS003", what=what, **details)
+        return False
+
+    def status(self) -> dict[str, Any]:
+        snapshot = self._snapshot
+        age = None if self._last_refresh is None else _now() - self._last_refresh
+        return {
+            "ready": self._ready.is_set(),
+            "source": snapshot.source if snapshot else "fallback",
+            "last_refresh_age_s": age,
+            "missing_flags": self._missing_flags(),
+            "sdk_version": SDK_VERSION,
+        }
+
+    def handle_webhook(self, body: bytes, signature: str | None) -> bool:
+        """Refresh in the background on a Flagsmith webhook call. A bad signature is refused."""
+        if not self._webhook_secret:
+            self._warn(
+                "webhook",
+                "no secret",
+                code="LFS030",
+                what="a webhook call was refused because no webhook_secret is set",
+                fix="pass webhook_secret= (the secret on the Flagsmith webhook) to AgentFlags",
+            )
+            return False
+        if not webhook.is_valid(body, signature, self._webhook_secret):
+            self._warn(
+                "webhook",
+                "bad signature",
+                code="LFS030",
+                what="a webhook call had a bad signature and was refused",
+                fix="set webhook_secret to the secret on the Flagsmith webhook",
+            )
+            return False
+        self._ensure_started()
+        self._wake.set()
+        return True
+
+    def guarded(self, config: RunConfig, call: Callable[[str | None], T]) -> T:
+        """Run `call(model_ref)`. A 404, 401 or 403 retries once on the fallback (LFS020)."""
+        return guard.call_with_fallback(call, config.model, **self._guard_args(config.model))
+
+    async def aguarded(self, config: RunConfig, call: Callable[[str | None], Awaitable[T]]) -> T:
+        return await guard.acall_with_fallback(call, config.model, **self._guard_args(config.model))
+
+    def track_feedback(self, identifier: str, score: float) -> None:
+        """Send `llm_feedback` (1 thumbs up, 0 down). No-op without experiments."""
+        if self._experiments:
+            self._experiments.track_feedback(identifier, score)
+
+    def flush(self) -> None:
+        """Send buffered usage counts and experiment events now."""
+        if self._usage:
+            self._usage.flush()
+        if self._experiments:
+            self._experiments.flush()
+
+    def close(self) -> None:
+        self._stop.set()
+        self._wake.set()
+        thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=2)
+        if self._usage:
+            self._usage.close()
+        if self._experiments:
+            self._experiments.close()
+        atexit.unregister(self.close)
+
+    def _ensure_started(self) -> None:
+        if self._thread is not None and self._pid == os.getpid():
+            return
+        with self._start_lock:
+            if self._pid != os.getpid():
+                self._reset_runtime()
+            if self._thread is not None:
+                return
+            self._load_lkg()
+            self._started_at = _now()
+            self._thread = threading.Thread(
+                target=self._run, name="langchain-flagsmith-refresh", daemon=True
+            )
+            self._thread.start()
+            if self._usage:
+                self._usage.start()
+            atexit.register(self.close)
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            self._refresh()
+            self._wake.wait(self.refresh_interval)
+            self._wake.clear()
+
+    def _refresh(self) -> None:
+        try:
+            document = self._transport.fetch_document()
+            snapshot = _Snapshot.build(document, "network")
+        except Exception as exc:
+            self._on_refresh_failed(exc)
+            return
+        self._snapshot = snapshot
+        self._last_refresh = _now()
+        self._save_lkg(document)
+        self._ready.set()
+        self._warn_missing_flags()
+
+    def _on_refresh_failed(self, exc: Exception) -> None:
+        self._last_error = cause_text(exc)
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        if status in (401, 403):
+            self._warn(
+                "flags",
+                f"http {status}",
+                code="LFS004",
+                what=f"Flagsmith answered {status} for {self._api_url}",
+                cause=self._last_error,
+                fix="a human must set FLAGSMITH_SERVER_KEY to a valid server-side key",
+            )
+        self._warn_if_stale()
+
+    def _warn_if_stale(self) -> None:
+        since = self._last_refresh if self._last_refresh is not None else self._started_at
+        limit = STALE_AFTER_INTERVALS * self.refresh_interval
+        if since is None or _now() - since < limit:
+            return
+        self._warn(
+            "flags",
+            f"stale since {since}",
+            code="LFS021",
+            what=f"no flag refresh for {STALE_AFTER_INTERVALS} intervals ({limit:g}s)",
+            cause=self._last_error,
+            recovery="reads keep using the last flags this process has",
+            fix="check Flagsmith is reachable from this process",
+        )
+
+    def _load_lkg(self) -> None:
+        document = lkg.read(self._lkg_path) if self._lkg_path else None
+        if document is None or self._snapshot is not None:
+            return
+        with contextlib.suppress(Exception):
+            self._snapshot = _Snapshot.build(document, "lkg")
+
+    def _save_lkg(self, document: dict[str, Any]) -> None:
+        if self._lkg_path is None:
+            return
+        try:
+            lkg.write(self._lkg_path, document)
+        except OSError as exc:
+            self._warn(
+                "lkg",
+                "write",
+                code="LFS031",
+                what=f"the restart file {self._lkg_path} could not be written",
+                cause=cause_text(exc),
+                recovery="flags still work; a restart while Flagsmith is down uses fallbacks",
+                fix="make the lkg_path folder writable, or pass lkg_path=None",
+            )
+
+    def _missing_flags(self) -> list[str]:
+        if self._snapshot is None:
+            return []
+        expected = [FLAG_ENABLED, *(tool_flag(name) for name in self._expected_tools)]
+        return [name for name in expected if name not in self._snapshot.flag_names]
+
+    def _warn_missing_flags(self) -> None:
+        for name in self._missing_flags():
+            self._warn(
+                name,
+                "missing",
+                code="LFS010",
+                what=f"{name} has no flag in Flagsmith. It cannot be turned off from the dashboard",
+                fix=f"create flag {name} (on) in Flagsmith, or rerun starter/seed.py",
+            )
+
+    def _health_url(self) -> str:
+        return urljoin(self._api_url, "/health")
+
+    def _guard_args(self, ref: str | None) -> dict[str, Any]:
+        none = {"fallback_ref": None, "on_fallback": lambda exc: None}
+        if self.catalog is None or ref is None:
+            return none
+        try:
+            entry = self.catalog.resolve(ref)[0]
+            fallback = self.catalog.fallback_ref(ref)
+        except BadRef:
+            # A ref saved in graph state that this catalog no longer has (e.g. after a
+            # deploy). The adapter builds the default model for it, so there is no retry.
+            return none
+        return {
+            "fallback_ref": fallback,
+            "on_fallback": lambda exc: self._warn_fallback(ref, entry.name, fallback, exc),
+            "is_error": entry.is_model_error or guard.is_model_error,
+        }
+
+    def _warn_fallback(
+        self, ref: str, entry_name: str, fallback: str | None, exc: BaseException
+    ) -> None:
+        self._warn(
+            ref,
+            "model error",
+            code="LFS020",
+            what=f'model "{ref}" failed with HTTP {getattr(exc, "status_code", "?")}',
+            cause=cause_text(exc),
+            recovery=f'retried once on "{fallback}"',
+            fix=f'check the model name in catalog entry "{entry_name}"',
+        )
+
+
+def _validate(
+    environment_key: Any,
+    api_url: Any,
+    catalog: Any,
+    identify: Any,
+    refresh_interval: Any,
+    request_timeout: Any,
+    webhook_secret: Any,
+) -> None:
+    def bad(what: str, fix: str) -> None:
+        raise ConfigError(what, fix=fix)
+
+    if not (isinstance(environment_key, str) and environment_key.startswith("ser.")):
+        bad(
+            'environment_key does not start with "ser."',
+            "use the server-side key from Environment settings > Keys (starts with ser.)",
+        )
+    if not (isinstance(api_url, str) and api_url.startswith(("http://", "https://"))):
+        bad(
+            "api_url is not an http(s) address",
+            'pass the Flagsmith API address, e.g. "http://localhost:8000/api/v1/"',
+        )
+    for name, value in (
+        ("refresh_interval", refresh_interval),
+        ("request_timeout", request_timeout),
+    ):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value <= 0:
+            bad(f"{name} is not a positive number of seconds", f"set {name} to a number above 0")
+    if catalog is not None and not isinstance(catalog, Catalog):
+        bad("catalog is not a Catalog", "pass Catalog(default=..., entries=[...]) or leave it out")
+    if identify is not None and not callable(identify):
+        bad("identify is not a function", "pass fn(ctx) -> (identifier, traits)")
+    if webhook_secret is not None and not (isinstance(webhook_secret, str) and webhook_secret):
+        bad(
+            "webhook_secret is not a non-empty string",
+            "pass the secret shown on the Flagsmith webhook, or leave it out",
+        )

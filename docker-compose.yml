@@ -1,0 +1,140 @@
+# langchain-flagsmith starter stack: Flagsmith + Postgres + seed job + two example agents.
+# Start it with ./start.sh (or: docker compose up -d).
+x-flagsmith-env: &flagsmith-env
+  DATABASE_URL: postgresql://postgres:password@postgres:5432/flagsmith
+  USE_POSTGRES_FOR_ANALYTICS: "true"        # flag usage counts stored in Postgres
+  ENVIRONMENT: production
+  DJANGO_ALLOWED_HOSTS: "*"
+  FLAGSMITH_DOMAIN: localhost:8000
+  DJANGO_SECRET_KEY: local-dev-secret-change-me
+  WAREHOUSE_CREDENTIALS_SECRET: local-dev-secret-change-me
+  EXPERIMENTATION_ENABLED: "true"           # Experiments tab + SDK events stored in Postgres
+  TASK_RUN_METHOD: SEPARATE_THREAD          # webhooks and tasks run in the API process
+  ALLOW_REGISTRATION_WITHOUT_INVITE: "true"
+  # Webhooks may not target private hosts unless listed here (SSRF guard).
+  SSRF_ALLOWED_HOSTS: "host.docker.internal,agent,graph-agent,agent.internal,graph-agent.internal"
+
+services:
+  postgres:
+    image: postgres:15.5-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: flagsmith
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d flagsmith -U postgres"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 5s
+
+  migrate-db:
+    image: flagsmith/flagsmith:2.295.2
+    command: ["migrate"]
+    environment:
+      <<: *flagsmith-env
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  flagsmith:
+    image: flagsmith/flagsmith:2.295.2
+    restart: unless-stopped
+    command: ["serve"]
+    environment:
+      <<: *flagsmith-env
+    ports:
+      - "8000:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      migrate-db:
+        condition: service_completed_successfully
+
+  # One-shot job: creates the admin, project, flags, webhooks and keys, then exits 0.
+  seed:
+    image: python:3.12-slim
+    working_dir: /work
+    command: ["sh", "-c", "pip install -q --disable-pip-version-check requests && python starter/seed.py"]
+    environment:
+      FLAGSMITH_URL: http://flagsmith:8000
+      STARTER_ROOT: /work
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - .:/work
+    restart: "no"
+    depends_on:
+      flagsmith:
+        condition: service_started
+
+  agent:
+    build: .
+    image: langchain-flagsmith-examples
+    command: ["uvicorn", "examples.create_agent_app.server:app", "--port", "8080", "--host", "0.0.0.0"]
+    restart: unless-stopped
+    networks:
+      default:
+        aliases: [agent.internal]   # Flagsmith's webhook URL check needs a dot in the host name
+    ports:
+      - "8080:8080"
+    env_file:
+      - path: .flagsmith/keys.env
+        required: false
+      - path: .env
+        required: false
+    environment: &agent-env
+      FLAGSMITH_API_URL: http://flagsmith:8000/api/v1/
+      FLAGSMITH_LKG_PATH: /data/lkg
+    volumes:
+      - ./.flagsmith/cache:/data
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
+  graph-agent:
+    build: .
+    image: langchain-flagsmith-examples
+    command: ["uvicorn", "examples.langgraph_app.server:app", "--port", "8081", "--host", "0.0.0.0"]
+    restart: unless-stopped
+    networks:
+      default:
+        aliases: [graph-agent.internal]
+    ports:
+      - "8081:8081"
+    env_file:
+      - path: .flagsmith/keys.env
+        required: false
+      - path: .env
+        required: false
+    environment: *agent-env
+    volumes:
+      - ./.flagsmith/cache:/data
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+
+  # e2e only (docker compose --profile e2e up -d agent-slow): the create_agent server with
+  # refresh_interval=300, so a fast flip proves the webhook and not the poll.
+  agent-slow:
+    image: langchain-flagsmith-examples
+    profiles: ["e2e"]
+    command: ["uvicorn", "slow_agent:app", "--port", "8082", "--host", "0.0.0.0"]
+    ports:
+      - "8082:8082"
+    env_file:
+      - path: .flagsmith/keys.env
+        required: false
+    environment:
+      FLAGSMITH_API_URL: http://flagsmith:8000/api/v1/
+      FLAGS_REFRESH_INTERVAL: "300"
+    volumes:
+      - ./tests/e2e/slow_agent.py:/app/slow_agent.py:ro
+
+volumes:
+  pgdata:

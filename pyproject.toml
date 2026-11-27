@@ -1,0 +1,48 @@
+[project]
+name = "langchain-flagsmith"
+version = "0.1.0"
+description = "Control a LangChain agent's model, prompt, tools and kill switch from Flagsmith flags."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = [
+    "flagsmith>=6.7,<7",
+    "requests>=2.31,<3",
+]
+
+[project.optional-dependencies]
+langchain = ["langchain-core>=0.3,<2"]
+langgraph = ["langgraph>=1.0,<2", "langchain-core>=0.3,<2"]
+agent = ["langchain>=1.0,<2", "langgraph>=1.0,<2"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8,<10",
+    "pytest-asyncio>=0.24,<2",
+    "ruff>=0.8,<1",
+    "langchain-core>=0.3,<2",
+    "langchain>=1.0,<2",
+    "langgraph>=1.0,<2",
+    "langchain-openai>=0.3,<2",
+]
+
+[build-system]
+requires = ["hatchling>=1.25,<2"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/langchain_flagsmith"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+extend-exclude = ["spike"]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]

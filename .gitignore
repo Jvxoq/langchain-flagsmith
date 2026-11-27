@@ -1,0 +1,8 @@
+.env
+.flagsmith/
+__pycache__/
+.venv/
+dist/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
