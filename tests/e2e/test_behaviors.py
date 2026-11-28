@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import subprocess
 import time
@@ -233,7 +235,21 @@ def slow_agent(client):
             client.env_key, url, keys["FLAGSMITH_WEBHOOK_SECRET"]
         )
         ask(port)  # the first call starts the flag client
-        time.sleep(2)
+        # If the first fetch fails, the next poll is 300 s away. A signed webhook call makes the
+        # agent fetch again now, so a slow or failed first fetch cannot leave it on fallbacks.
+        secret = keys["FLAGSMITH_WEBHOOK_SECRET"]
+        end = time.monotonic() + 20
+        while not health(port)["ready"]:
+            assert time.monotonic() < end, f"agent-slow never loaded flags: {health(port)}"
+            time.sleep(1)
+            body = b"{}"
+            sig = hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
+            requests.post(
+                f"http://localhost:{port}/flagsmith/webhook",
+                data=body,
+                headers={"X-Flagsmith-Signature": sig},
+                timeout=5,
+            )
         yield port
     finally:
         if hook:
