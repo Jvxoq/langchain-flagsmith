@@ -1,0 +1,72 @@
+name: release
+
+# Manual only. Nothing publishes on push or tag.
+# Run it from the Actions tab and pick testpypi or pypi.
+# The publish job uses a GitHub environment, so add yourself as a required
+# reviewer on the "pypi" and "testpypi" environments: then every publish waits
+# for your approval after you have looked at the built files.
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Where to publish"
+        required: true
+        default: testpypi
+        type: choice
+        options: [testpypi, pypi]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+
+      - name: Lint and unit tests
+        run: |
+          uv sync --all-extras
+          uv run ruff check
+          uv run pytest tests/unit -q
+
+      - name: Build
+        run: uv build
+
+      - name: Check the built files
+        run: uvx twine check dist/*
+
+      - name: Install the wheel in a clean venv
+        run: |
+          uv venv /tmp/clean
+          uv pip install --python /tmp/clean/bin/python dist/*.whl
+          /tmp/clean/bin/python -c "import langchain_flagsmith; print(langchain_flagsmith.__name__)"
+
+      # Download this from the run page to review the exact files before you approve.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.target }}
+    permissions:
+      id-token: write   # trusted publishing: no PyPI token is stored anywhere
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Publish to TestPyPI
+        if: inputs.target == 'testpypi'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+      - name: Publish to PyPI
+        if: inputs.target == 'pypi'
+        uses: pypa/gh-action-pypi-publish@release/v1

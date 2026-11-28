@@ -3,6 +3,7 @@
 Run in compose (the `seed` service) or from the host:
     uv run --with requests python starter/seed.py
 Base URL comes from FLAGSMITH_URL (default http://localhost:8000).
+Set WEBHOOK_BASE_URL to send webhooks to one remote app instead of the two local agents.
 Exit codes: 0 done, 1 unexpected (trace path printed), 2 missing service or key (with a fix: line).
 The server key is never printed.
 """
@@ -32,6 +33,14 @@ WEBHOOK_URLS = [
     "http://agent.internal:8080/flagsmith/webhook",
     "http://graph-agent.internal:8081/flagsmith/webhook",
 ]
+
+
+def webhook_urls() -> list[str]:
+    """Webhook targets. WEBHOOK_BASE_URL (e.g. https://app.onrender.com) points them at one app."""
+    base = os.environ.get("WEBHOOK_BASE_URL", "").strip().rstrip("/")
+    return [f"{base}/flagsmith/webhook"] if base else list(WEBHOOK_URLS)
+
+
 DEFAULT_PROMPT = (
     "You are a helpful assistant for a team that uses Flagsmith. "
     "Answer in a few clear sentences. Use a tool when it helps."
@@ -160,7 +169,8 @@ def main() -> None:
 
     # 6. one webhook per agent, one shared random secret
     secret = old.get("FLAGSMITH_WEBHOOK_SECRET") or secrets.token_hex(16)
-    for url in WEBHOOK_URLS:
+    urls = webhook_urls()
+    for url in urls:
         api.get_or_create_webhook(ek, url, secret)
 
     # Experiments store events in the Flagsmith database (spike S0.2)
@@ -213,7 +223,7 @@ def main() -> None:
     )
     hand_back()
     print(
-        f"seed ok: {len(FLAGS)} flags, segment beta, 2 webhooks, "
+        f"seed ok: {len(FLAGS)} flags, segment beta, {len(urls)} webhooks, "
         f"{len(METRICS)} metrics, draft experiment {EXPERIMENT}, keys in {keys}"
     )
 

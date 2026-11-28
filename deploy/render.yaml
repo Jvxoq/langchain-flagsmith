@@ -1,0 +1,37 @@
+# Render Blueprint: self-hosted Flagsmith on the free plan, with Neon Postgres.
+# Same image tag as docker-compose.yml. Secrets are never written here.
+services:
+  - type: web
+    name: flagsmith
+    runtime: image
+    image:
+      url: docker.io/flagsmith/flagsmith:2.295.2
+    plan: free
+    region: ohio # use the region your Neon project is in
+    healthCheckPath: /health
+    # Compose runs `migrate` as a job, then `serve`. Free Render has no pre-deploy hook,
+    # so this one command does both on every boot.
+    dockerCommand: flagsmith migrate-and-serve
+    envVars:
+      - key: DATABASE_URL # Neon DIRECT or pooled string, ending in ?sslmode=require
+        sync: false
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: WAREHOUSE_CREDENTIALS_SECRET
+        generateValue: true
+      - key: DJANGO_ALLOWED_HOSTS
+        value: "*" # tighten to <service>.onrender.com after the first deploy
+      - key: FLAGSMITH_DOMAIN # your service host, no scheme. Set it after the first deploy.
+        sync: false
+      - key: ENVIRONMENT
+        value: production
+      - key: PORT # the image always listens on 8000
+        value: "8000"
+      - key: USE_POSTGRES_FOR_ANALYTICS
+        value: "true"
+      - key: EXPERIMENTATION_ENABLED
+        value: "true"
+      - key: TASK_RUN_METHOD # webhooks run inside the API process
+        value: SEPARATE_THREAD
+      - key: ALLOW_REGISTRATION_WITHOUT_INVITE # seed.py signs up the admin; turn off after seeding
+        value: "true"

@@ -41,3 +41,12 @@ uv run pytest tests/e2e -q
 - Never put keys in flags, logs, errors or tests.
 - Add an entry to `CHANGELOG.md` for each user-visible change.
 - Every new warning or error code needs an entry in `docs/errors.md`.
+
+## Releasing
+
+Releases go through `.github/workflows/release.yml`. It runs only when you start it by hand.
+
+1. Once, on pypi.org and test.pypi.org, add a pending trusted publisher: this repo, workflow `release.yml`, environment `pypi` (or `testpypi`).
+2. Once, in the repo settings, add yourself as a required reviewer on the `pypi` and `testpypi` environments.
+3. Start the workflow from the Actions tab and pick a target. Try `testpypi` first.
+4. Download the `dist` artifact from the run and check it. Approve the publish step only when it looks right.
