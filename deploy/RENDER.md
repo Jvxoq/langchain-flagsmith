@@ -7,7 +7,7 @@ You need a Render account and a Neon account. Nothing here deploys by itself.
 3. When Render asks, paste the Neon string into `DATABASE_URL`. Leave `FLAGSMITH_DOMAIN` empty for now. Apply.
 4. Wait for the first boot. It runs the migrations, so it takes a few minutes. The free plan sleeps after 15 minutes idle.
 5. Copy the service host, e.g. `my-flagsmith.onrender.com`. Set `FLAGSMITH_DOMAIN` to that host with no `https://`. Optionally set `DJANGO_ALLOWED_HOSTS` to it too.
-6. Seed the remote Flagsmith. Use Talk-to-Web's Render URL as the webhook target:
+6. Seed the remote Flagsmith from a fresh clone of this repo, not your working copy. The seed overwrites `.flagsmith/keys.env`, and your local stack needs the local keys. Use Talk-to-Web's Render URL as the webhook target:
 
    ```
    FLAGSMITH_URL=https://<service>.onrender.com \
