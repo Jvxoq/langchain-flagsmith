@@ -136,11 +136,12 @@ def main() -> None:
         old["FLAGSMITH_ADMIN_PASSWORD"] = password
     try:
         api.sign_up_or_login(EMAIL, password)
-    except FlagsmithApiError:
+    except FlagsmithApiError as err:
         fail(
             2,
-            f"cannot sign in as {EMAIL}: the saved password does not match this Flagsmith",
-            "delete .flagsmith/keys.env and run docker compose down -v, then start again",
+            f"cannot sign in as {EMAIL} ({err})",
+            "if this is a fresh database, delete .flagsmith/keys.env and rerun; "
+            "locally you can also run docker compose down -v",
         )
     org = api.get_or_create_org("Agent Org")
     proj = api.get_or_create_project(org["id"], "agent-demo")
@@ -150,9 +151,16 @@ def main() -> None:
     # 3. flags with the permanent `agent` tag (the API does not enforce it, see spike S0.5)
     tag = api.get_or_create_tag(pid, "agent", permanent=True)
     F = {}
+    existing = api.list_features(pid)
     for name, value, variants in FLAGS:
         F[name] = api.get_or_create_feature(
-            pid, name, value=value, enabled=True, tags=[tag["id"]], variants=variants
+            pid,
+            name,
+            value=value,
+            enabled=True,
+            tags=[tag["id"]],
+            variants=variants,
+            existing=existing,
         )
     (ROOT / "flagsmith_flags.txt").write_text("".join(f"{n}\n" for n, _, _ in FLAGS))
 
@@ -162,26 +170,30 @@ def main() -> None:
     if not any(r["segment"] == seg["id"] for r in rows):
         api.set_segment_override(ek, F["llm_model"]["id"], seg["id"], value="smart", priority=1)
 
-    # 5. llm_model depends on gateway_ready
-    rows = api.list_feature_segments(env["id"], F["llm_model"]["id"])
+    # 5. llm_model depends on gateway_ready (the beta override adds no system segment row,
+    # so the rows from step 4 are enough)
     if not any(r.get("is_system_segment") for r in rows):
         api.add_prerequisite(ek, F["llm_model"]["id"], F["gateway_ready"]["id"])
 
     # 6. one webhook per agent, one shared random secret
     secret = old.get("FLAGSMITH_WEBHOOK_SECRET") or secrets.token_hex(16)
     urls = webhook_urls()
+    hooks = api.list_webhooks(ek)
     for url in urls:
-        api.get_or_create_webhook(ek, url, secret)
+        api.get_or_create_webhook(ek, url, secret, existing=hooks)
 
     # Experiments store events in the Flagsmith database (spike S0.2)
     api.enable_flagsmith_database_warehouse(ek)
 
     # Experiment parts (T5.3): the B14 metrics and one draft experiment on system_prompt
+    known_metrics = api.list_metrics(ek)
     metrics = {
-        name: api.create_metric(ek, name, event, aggregation=agg, direction=direction)
+        name: api.create_metric(
+            ek, name, event, aggregation=agg, direction=direction, existing=known_metrics
+        )
         for name, event, agg, direction in METRICS
     }
-    prompt = api.list_features(pid)["system_prompt"]
+    prompt = F["system_prompt"]
     options = {o["key"]: o["id"] for o in prompt["multivariate_options"]}
     api.create_experiment(
         ek,
@@ -213,14 +225,24 @@ def main() -> None:
         ),
     )
     (STATE / "cache").mkdir(exist_ok=True)
-    (STATE / "READY.txt").write_text(
-        "Flagsmith is ready.\n"
-        f"  Dashboard:  http://localhost:8000   login: {EMAIL} / {password}\n"
-        "  Agents:     http://localhost:8080 (create_agent), http://localhost:8081 (LangGraph)\n"
-        f"  Model:      {model_line()}\n"
-        '  Try it:     curl -s localhost:8080/ask --data-urlencode "q=What can you do?"\n'
-        "  Flip it:    python starter/flip.py llm_model smart     (or use the dashboard)\n"
-    )
+    lines = [
+        "Flagsmith is ready.",
+        f"  Dashboard:  {BASE}   login: {EMAIL}, password in .flagsmith/keys.env",
+    ]
+    remote = bool(os.environ.get("WEBHOOK_BASE_URL", "").strip())
+    if remote:
+        lines.append("  Webhooks:   " + ", ".join(urls))
+        lines.append(f"  Model:      {model_line()}")
+    else:
+        lines.append(
+            "  Agents:     http://localhost:8080 (create_agent), http://localhost:8081 (LangGraph)"
+        )
+        lines.append(f"  Model:      {model_line()}")
+        lines.append(
+            '  Try it:     curl -s localhost:8080/ask --data-urlencode "q=What can you do?"'
+        )
+    lines.append("  Flip it:    python starter/flip.py llm_model smart     (or use the dashboard)")
+    (STATE / "READY.txt").write_text("\n".join(lines) + "\n")
     hand_back()
     print(
         f"seed ok: {len(FLAGS)} flags, segment beta, {len(urls)} webhooks, "
@@ -237,11 +259,9 @@ if __name__ == "__main__":
         log = STATE / "seed-error.log"
         try:
             STATE.mkdir(exist_ok=True)
-            log.write_text(
-                traceback.format_exc().replace(
-                    os.environ.get("FLAGSMITH_SERVER_KEY", "\0"), "ser.****"
-                )
-            )
+            trace = traceback.format_exc()
+            key = os.environ.get("FLAGSMITH_SERVER_KEY")
+            log.write_text(trace.replace(key, "ser.****") if key else trace)
             hand_back()
         except OSError:
             pass

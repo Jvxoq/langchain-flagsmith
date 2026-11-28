@@ -72,13 +72,14 @@ class Api:
         if r.status_code == 201:
             self.token = r.json()["key"]
         else:
+            signup = f"signup {r.status_code} {r.text[:200]}"
             r = self.http.post(
                 f"{self.base}/api/v1/auth/login/",
                 json={"email": email, "password": password},
                 timeout=self.timeout,
             )
             if r.status_code != 200:
-                raise FlagsmithApiError(f"login failed {r.status_code} {r.text[:200]}")
+                raise FlagsmithApiError(f"{signup}; login {r.status_code} {r.text[:200]}")
             self.token = r.json()["key"]
         return self.token
 
@@ -161,13 +162,17 @@ class Api:
         tags=(),
         variants=None,
         server_only: bool = True,
+        existing: dict[str, dict] | None = None,
     ) -> dict:
         """POST /api/v1/projects/{project_id}/features/
         variants: list of (value, percentage) -> makes the flag MULTIVARIATE.
-        `initial_value` and `default_enabled` apply to every environment at creation."""
-        existing = self.list_features(project_id).get(name)
-        if existing:
-            return existing
+        `initial_value` and `default_enabled` apply to every environment at creation.
+        existing: the map from list_features, to skip one GET per flag."""
+        if existing is None:
+            existing = self.list_features(project_id)
+        found = existing.get(name)
+        if found:
+            return found
         body = {
             "name": name,
             "default_enabled": enabled,
@@ -185,9 +190,12 @@ class Api:
             ]
         feat = self._req("POST", f"/api/v1/projects/{project_id}/features/", json=body)
         keys = {v: k for k, v, _ in specs}
+        updated = []
         for opt in feat.get("multivariate_options", []):
             key = keys.get(opt["string_value"], _slug(opt["string_value"]))
-            self.set_variant_key(project_id, feat["id"], opt["id"], key)
+            updated.append(self.set_variant_key(project_id, feat["id"], opt["id"], key))
+        if updated:
+            feat["multivariate_options"] = updated
         return feat
 
     def set_variant_key(self, project_id: int, feature_id: int, option_id: int, key: str) -> dict:
@@ -324,9 +332,18 @@ class Api:
         )
 
     # ---- webhooks (S0.4) -----------------------------------------------------------
-    def get_or_create_webhook(self, env_api_key: str, url: str, secret: str) -> dict:
-        """GET/POST /api/v1/environments/{key}/webhooks/ (feature-change webhook, signed)"""
-        for w in self._results(self._req("GET", f"/api/v1/environments/{env_api_key}/webhooks/")):
+    def list_webhooks(self, env_api_key: str) -> list[dict]:
+        """GET /api/v1/environments/{key}/webhooks/"""
+        return self._results(self._req("GET", f"/api/v1/environments/{env_api_key}/webhooks/"))
+
+    def get_or_create_webhook(
+        self, env_api_key: str, url: str, secret: str, *, existing: list[dict] | None = None
+    ) -> dict:
+        """GET/POST /api/v1/environments/{key}/webhooks/ (feature-change webhook, signed)
+        existing: the list from list_webhooks, to skip one GET per webhook."""
+        if existing is None:
+            existing = self.list_webhooks(env_api_key)
+        for w in existing:
             if w["url"] == url:
                 if (
                     w.get("secret") != secret
@@ -367,6 +384,12 @@ class Api:
             json={"warehouse_type": "postgres", "config": {"source": "flagsmith_database"}},
         )
 
+    def list_metrics(self, env_api_key: str) -> list[dict]:
+        """GET /api/v1/environments/{key}/experiment-metrics/"""
+        return self._results(
+            self._req("GET", f"/api/v1/environments/{env_api_key}/experiment-metrics/")
+        )
+
     def create_metric(
         self,
         env_api_key: str,
@@ -374,12 +397,15 @@ class Api:
         event: str,
         aggregation: str = "sum",
         direction: str = "down",
+        *,
+        existing: list[dict] | None = None,
     ) -> dict:
         """GET/POST /api/v1/environments/{key}/experiment-metrics/
-        definition must carry {"version": 1, "event": "<event name>"}."""
-        for m in self._results(
-            self._req("GET", f"/api/v1/environments/{env_api_key}/experiment-metrics/")
-        ):
+        definition must carry {"version": 1, "event": "<event name>"}.
+        existing: the list from list_metrics, to skip one GET per metric."""
+        if existing is None:
+            existing = self.list_metrics(env_api_key)
+        for m in existing:
             if m["name"] == name:
                 return m
         return self._req(
@@ -405,7 +431,8 @@ class Api:
         mv: list[tuple[int, float]],
         expected_direction: str = "decrease",
     ) -> dict:
-        """POST /api/v1/environments/{key}/experiments/, then POST .../{id}/start/."""
+        """POST /api/v1/environments/{key}/experiments/ creates a draft experiment.
+        It does not start it. start_experiment starts it."""
         for e in self._results(
             self._req("GET", f"/api/v1/environments/{env_api_key}/experiments/")
         ):
