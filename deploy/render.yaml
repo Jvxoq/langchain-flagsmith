@@ -25,6 +25,8 @@ services:
         sync: false
       - key: ENVIRONMENT
         value: production
+      - key: PROMETHEUS_MULTIPROC_DIR # the image presets /tmp/prometheus, but Render starts with an empty /tmp
+        value: /tmp
       - key: PORT # the image always listens on 8000
         value: "8000"
       - key: USE_POSTGRES_FOR_ANALYTICS
