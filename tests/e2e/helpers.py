@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from datetime import datetime, timezone
 from typing import Any
 
 import requests
@@ -65,9 +66,16 @@ def compose(*args: str, check: bool = True) -> subprocess.CompletedProcess:
     )
 
 
-def log_count(service: str, needle: str, *profile: str) -> int:
-    out = compose(*profile, "logs", service, "--no-log-prefix", check=False)
-    return sum(needle in line for line in (out.stdout + out.stderr).splitlines())
+def log_count(service: str, *needles: str, since: str | None = None) -> int:
+    """Count log lines that hold every needle. `since` (RFC 3339) reads only newer lines."""
+    window = ["--since", since] if since else []
+    out = compose("logs", service, "--no-log-prefix", *window, check=False)
+    return sum(all(n in line for n in needles) for line in (out.stdout + out.stderr).splitlines())
+
+
+def log_now() -> str:
+    """A `since` value for log_count: the current time in RFC 3339."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def ensure_variant(client: flipmod.Client, flag: str, key: str, value: str) -> int:

@@ -191,15 +191,19 @@ def _wait_flagsmith(seconds: int = 120) -> None:
 def test_usage_counts():
     """Counts cannot be read back (spike S0.9). Check the send happens and nothing warns."""
     lfs_before = {s: helpers.log_count(s, "LFS") for s in helpers.PORTS.values()}
-    posts = "route=/api/v1/analytics/flags/"
-    sent_before = helpers.log_count("flagsmith", posts)
+    # Flagsmith 2.295 logs "No replicas set up." once per request, so this counts usage POSTs.
+    post = ("route=/api/v1/analytics/flags/", "No replicas set up.")
+    since = helpers.log_now()
     for p in helpers.PORTS:
         for _ in range(5):
             ask(p)
-    time.sleep(12)  # the counter thread flushes every 10 s
+    # Each agent flushes every 10 s, so wait for one POST per agent, not just the first one.
+    end = time.monotonic() + 12
+    while (sent := helpers.log_count("flagsmith", *post, since=since)) < len(helpers.PORTS):
+        assert time.monotonic() < end, f"{sent} usage POSTs reached Flagsmith in 12 s"
+        time.sleep(0.5)
     for p in helpers.PORTS:
         ask(p)
-    assert helpers.log_count("flagsmith", posts) > sent_before, "no usage POST reached Flagsmith"
     for s, n in lfs_before.items():
         assert helpers.log_count(s, "LFS") == n, f"{s} logged a new LFS warning"
 

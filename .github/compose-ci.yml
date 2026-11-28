@@ -1,0 +1,9 @@
+# CI only (COMPOSE_FILE in ci.yml). The workflow builds langchain-flagsmith-examples with a
+# layer cache before the stack starts, so the agents use that image instead of rebuilding it.
+services:
+  agent:
+    pull_policy: missing
+  graph-agent:
+    pull_policy: missing
+  agent-slow:
+    pull_policy: missing
