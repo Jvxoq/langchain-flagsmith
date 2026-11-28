@@ -13,7 +13,8 @@ services:
     # so this one command does both on every boot.
     # The image expects its metrics folder (PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus) to exist,
     # but Render mounts an empty /tmp. Recreate it first, then run exactly what the image runs.
-    dockerCommand: sh -c 'mkdir -p "$PROMETHEUS_MULTIPROC_DIR" && exec flagsmith migrate-and-serve'
+    # No outer quotes: Render passes everything after `-c` to sh as one argument, quotes included.
+    dockerCommand: sh -c mkdir -p "$PROMETHEUS_MULTIPROC_DIR" && exec flagsmith migrate-and-serve
     envVars:
       - key: DATABASE_URL # Neon DIRECT or pooled string, ending in ?sslmode=require
         sync: false
