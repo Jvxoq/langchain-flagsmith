@@ -34,6 +34,12 @@ services:
         value: "true"
       - key: EXPERIMENTATION_ENABLED
         value: "true"
+      # The image defaults to 3 workers x 2 threads (~720 MB), over the free plan's 512 MB.
+      # One worker with 4 threads measured ~330 MB locally and serves the same requests.
+      - key: GUNICORN_WORKERS
+        value: "1"
+      - key: GUNICORN_THREADS
+        value: "4"
       - key: TASK_RUN_METHOD # webhooks run inside the API process
         value: SEPARATE_THREAD
       - key: ALLOW_REGISTRATION_WITHOUT_INVITE # seed.py signs up the admin; turn off after seeding
