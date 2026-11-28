@@ -73,7 +73,11 @@ def stored_config(state_or_cfg: Any) -> RunConfig | None:
     if isinstance(state_or_cfg, RunConfig):
         return state_or_cfg
     if not isinstance(state_or_cfg, Mapping):
-        return None
+        # A pydantic or dataclass graph state keeps the config as an attribute.
+        saved = getattr(state_or_cfg, STATE_KEY, None)
+        if isinstance(saved, RunConfig):
+            return saved
+        return RunConfig.from_dict(saved) if isinstance(saved, Mapping) else None
     saved = state_or_cfg.get(STATE_KEY)
     if isinstance(saved, RunConfig):
         return saved

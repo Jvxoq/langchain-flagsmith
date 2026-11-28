@@ -143,3 +143,25 @@ async def test_resume_keeps_the_old_config_and_a_new_run_reads_fresh_flags(fake,
     resumed = await run(graph, Command(resume=True), cfg("t2"))
     assert RAN == ["get_time"]
     assert resumed["messages"][-1].content == BLOCKED_TOOL_MESSAGE
+
+
+def test_object_state_uses_the_saved_run_config(make_flags):
+    """A pydantic or dataclass state must not fall back to environment flags."""
+    from dataclasses import dataclass
+
+    from pydantic import BaseModel
+
+    flags, _ = make(make_flags, ScriptedModel())
+    saved = {**flags.run_config().to_dict(), "enabled": False}
+
+    class PydanticState(BaseModel):
+        agent_flags: dict[str, Any] | None = None
+
+    @dataclass
+    class DataState:
+        agent_flags: dict[str, Any] | None = None
+
+    for state in (PydanticState(agent_flags=saved), DataState(agent_flags=saved)):
+        assert flags.route_if_disabled(state) == END
+        assert flags.config_for(state).enabled is False
+    assert flags.route_if_disabled(PydanticState()) == "continue"
