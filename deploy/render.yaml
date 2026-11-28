@@ -9,12 +9,13 @@ services:
     plan: free
     region: ohio # use the region your Neon project is in
     healthCheckPath: /health
-    # Compose runs `migrate` as a job, then `serve`. Free Render has no pre-deploy hook,
-    # so this one command does both on every boot.
+    # Boot runs `serve` only, so a cold start skips the migration check.
+    # Free Render has no pre-deploy hook, so run `migrate` by hand against the database
+    # before the first deploy and after each image upgrade (see RENDER.md).
     # The image expects its metrics folder (PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus) to exist,
     # but Render mounts an empty /tmp. Recreate it first, then run exactly what the image runs.
     # No outer quotes: Render passes everything after `-c` to sh as one argument, quotes included.
-    dockerCommand: sh -c mkdir -p "$PROMETHEUS_MULTIPROC_DIR" && exec flagsmith migrate-and-serve
+    dockerCommand: sh -c mkdir -p "$PROMETHEUS_MULTIPROC_DIR" && exec flagsmith serve
     envVars:
       - key: DATABASE_URL # Neon DIRECT or pooled string, ending in ?sslmode=require
         sync: false
