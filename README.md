@@ -1,5 +1,9 @@
 # langchain-flagsmith
 
+[![PyPI - Version](https://img.shields.io/pypi/v/langchain-flagsmith?label=%20)](https://pypi.org/project/langchain-flagsmith/#history)
+[![PyPI - License](https://img.shields.io/pypi/l/langchain-flagsmith)](https://opensource.org/licenses/MIT)
+[![PyPI - Python Version](https://img.shields.io/pypi/pyversions/langchain-flagsmith)](https://pypi.org/project/langchain-flagsmith/)
+
 Control a LangChain or LangGraph agent from [Flagsmith](https://www.flagsmith.com/) feature flags.
 Flip a flag in the dashboard and the running agent follows it. No redeploy.
 
