@@ -56,3 +56,13 @@ def test_webhook_without_a_secret_says_the_secret_is_missing(fake, make_flags, l
     client.handle_webhook(BODY, sign())
     (warning,) = warnings_with(logs, "LFS030")
     assert "no webhook_secret" in warning.getMessage()
+
+
+def test_body_changed_after_signing_is_refused_and_logged(fake, make_flags, logs):
+    client = make_flags(webhook_secret=SECRET, refresh_interval=300)
+    assert client.wait_ready(2)
+    before = fake.fetches
+    signature = sign()
+    assert client.handle_webhook(BODY + b" ", signature) is False
+    assert fake.fetches == before
+    assert len(warnings_with(logs, "LFS030")) == 1

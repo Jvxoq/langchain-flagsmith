@@ -75,6 +75,7 @@ class FlaggedModel(Runnable[LanguageModelInput, AIMessage]):
         self, input: LanguageModelInput, config: RunnableConfig | None = None, **kwargs: Any
     ) -> AIMessage:
         async def call(ref: str | None) -> AIMessage:
+            # A thread, because building a model can block (a client loads its SSL certs).
             runnable = await asyncio.to_thread(self._runnable, ref)
             return await runnable.ainvoke(input, config, **kwargs)
 

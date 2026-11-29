@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import hashlib
+import hmac
+import ipaddress
+import json
 import os
 import threading
 import time
@@ -12,7 +16,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, TypeVar
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import requests
 from flagsmith import Flagsmith
@@ -34,9 +38,12 @@ from langchain_flagsmith.runconfig import (
     FLAG_MODEL,
     FLAG_PARAMS,
     FLAG_PROMPT,
+    SEAL_KEY,
     TOOL_PREFIX,
     RunConfig,
+    config_from_values,
     read_run_config,
+    saved_values,
     tool_flag,
 )
 from langchain_flagsmith.surface import AdapterMethods
@@ -47,12 +54,16 @@ __all__ = ["AgentFlags", "Catalog", "Fixed", "Open", "RunConfig"]
 T = TypeVar("T")
 
 STALE_AFTER_INTERVALS = 3
+# Names no public DNS answers for: plain http to them never leaves the local network.
+_LOCAL_SUFFIXES = (".localhost", ".local", ".test", ".internal")
 _VALUE_FLAGS = frozenset({FLAG_ENABLED, FLAG_MODEL, FLAG_PARAMS, FLAG_PROMPT})
+# The logged-in user from the server comes first: a caller can set `context` and
+# `configurable` in the run request, so they must never override an authenticated identity.
 _IDENTITY_PATHS = (
+    ("server_info", "user", "identity"),
     ("context", "user_id"),
     ("configurable", "user_id"),
     ("config", "configurable", "user_id"),
-    ("server_info", "user", "identity"),
 )
 
 
@@ -163,7 +174,12 @@ class AgentFlags(AdapterMethods):
             else Path(lkg_path)
         )
         self._transport = HttpTransport(api_url, environment_key, request_timeout)
+        # Keys for the state seal and the restart file checksum. Derived, so the server key
+        # itself is never used as a signing key in two places.
+        self._seal_key = _derive_key(environment_key, "run-state")
+        self._lkg_secret = _derive_key(environment_key, "restart-file").hex()
         self._warn = WarnOnce()
+        self._warn_if_plain_http()
         self._experiments: Experiments | None = (
             Experiments(build_client(environment_key, api_url), auto_metrics=auto_metrics)
             if experiments
@@ -195,7 +211,11 @@ class AgentFlags(AdapterMethods):
     def run_config(
         self, identifier: str | None = None, traits: Mapping[str, Any] | None = None
     ) -> RunConfig:
-        """Read every flag once into a RunConfig. A memory lookup: it never waits on the network."""
+        """Read every flag once into a RunConfig. A memory lookup: it never waits on the network.
+
+        The RunConfig keeps `traits` only when experiments are on, since only their events
+        use them. That keeps user details out of graph state, checkpoints and traces.
+        """
         self._ensure_started()
         self._warn_if_stale()
         if self.experiments and not identifier:
@@ -218,19 +238,95 @@ class AgentFlags(AdapterMethods):
         config = read_run_config(
             flags, snapshot.flag_names, self.catalog, self._warn, snapshot.source
         )
+        kept_traits = dict(traits or {}) if self.experiments else {}
+        env_enabled = (
+            _enabled(snapshot.evaluator.get_environment_flags(), snapshot.flag_names)
+            if identifier
+            else config.enabled
+        )
         config = replace(
-            config, run_id=uuid.uuid4().hex, identifier=identifier, traits=dict(traits or {})
+            config,
+            run_id=uuid.uuid4().hex,
+            identifier=identifier,
+            traits=kept_traits,
+            env_enabled=env_enabled,
         )
         if self._usage:
             self._usage.record(snapshot.read_names)
         return config
 
+    def stopped(self, config: RunConfig) -> bool:
+        """True when the run must stop now: its kill switch was off at start, or the
+        environment's `agent_enabled` went off since. A memory lookup.
+
+        A segment-level kill switch applies from the next run, not mid-run."""
+        if not config.enabled:
+            return True
+        snapshot = self._snapshot
+        if snapshot is None or not config.env_enabled:
+            return False
+        return not _enabled(snapshot.evaluator.get_environment_flags(), snapshot.flag_names)
+
+    def seal(self, values: dict[str, Any]) -> dict[str, Any]:
+        """The plain values of a RunConfig plus a signature, for the run state."""
+        return {**values, SEAL_KEY: self._signature(values)}
+
+    def _trusted_config(self, state_or_cfg: Any) -> RunConfig | None:
+        """The saved RunConfig, only if this package wrote it. A client edit is ignored."""
+        saved = saved_values(state_or_cfg)
+        if saved is None or isinstance(saved, RunConfig):
+            return saved
+        seal = saved.get(SEAL_KEY)
+        if seal is None:
+            self._warn(
+                "agent_flags",
+                "unsealed",
+                code="LFS015",
+                what="the agent_flags in the run state has no seal, so it was ignored "
+                "(an older version or app code wrote it)",
+                recovery="this call reads fresh flags with no user identity",
+                fix="let flags.node or flags.middleware() write agent_flags",
+            )
+            return None
+        if not (isinstance(seal, str) and hmac.compare_digest(seal, self._signature(saved))):
+            self._warn(
+                "agent_flags",
+                "seal",
+                code="LFS015",
+                what="the agent_flags in the run state has no valid seal, so it was ignored",
+                recovery="this call reads fresh flags with no user identity",
+                fix="let flags.node or flags.middleware() write agent_flags; "
+                "never take it from a client",
+            )
+            return None
+        config = config_from_values(saved)
+        if config is None:
+            self._warn(
+                "agent_flags",
+                "shape",
+                code="LFS015",
+                what="the agent_flags in the run state has a valid seal, "
+                "but the values do not fit this version's RunConfig",
+                recovery="this call reads fresh flags with no user identity",
+                fix="let flags.node or flags.middleware() write agent_flags",
+            )
+        return config
+
+    def _signature(self, values: Mapping[str, Any]) -> str:
+        body = {k: v for k, v in values.items() if k != SEAL_KEY}
+        payload = json.dumps(body, sort_keys=True, separators=(",", ":"), default=str)
+        return hmac.new(self._seal_key, payload.encode(), hashlib.sha256).hexdigest()
+
     def identify_run(self, ctx: Any) -> tuple[str | None, dict[str, Any]]:
-        """The run's identifier and traits (B3). Without `identify`, look in the usual places."""
+        """The run's identifier and traits (B3). Without `identify`, look in the usual places.
+
+        The server's logged-in user wins. Traits come from the same place as the identifier.
+        """
         if self._identify:
             return self._identify(ctx)
         for path in _IDENTITY_PATHS:
-            if (value := _dig(ctx, path)) is not None:
+            # A blank identity (e.g. an anonymous server user) is no identity: keep looking.
+            if (value := _dig(ctx, path)) is not None and str(value).strip():
                 traits = _dig(ctx, (*path[:-1], "traits"))
                 return str(value), dict(traits) if isinstance(traits, Mapping) else {}
         return None, {}
@@ -238,6 +334,7 @@ class AgentFlags(AdapterMethods):
     def expect_tools(self, tool_names: Iterable[str]) -> None:
         """Say which tools the app has, so a tool with no flag is reported (LFS010)."""
         self._expected_tools = list(dict.fromkeys(tool_names))
+        self._warn_shared_tool_flags()
         if self._snapshot is not None and self._snapshot.source == "network":
             self._warn_missing_flags()
 
@@ -251,7 +348,7 @@ class AgentFlags(AdapterMethods):
             "cause": self._last_error or "no answer yet",
             "context": (
                 f"langchain-flagsmith {package_version()}, flagsmith {SDK_VERSION}, "
-                f"env FLAGSMITH_SERVER_KEY=ser.****, refresh {self.refresh_interval}s"
+                f"refresh {self.refresh_interval}s"
             ),
             "recovery": "reads use fallback values; nothing was sent (side effects: none); "
             "safe to retry",
@@ -395,7 +492,7 @@ class AgentFlags(AdapterMethods):
         )
 
     def _load_lkg(self) -> None:
-        document = lkg.read(self._lkg_path) if self._lkg_path else None
+        document = lkg.read(self._lkg_path, self._lkg_secret) if self._lkg_path else None
         if document is None or self._snapshot is not None:
             return
         with contextlib.suppress(Exception):
@@ -405,7 +502,7 @@ class AgentFlags(AdapterMethods):
         if self._lkg_path is None:
             return
         try:
-            lkg.write(self._lkg_path, document)
+            lkg.write(self._lkg_path, document, self._lkg_secret)
         except OSError as exc:
             self._warn(
                 "lkg",
@@ -420,8 +517,12 @@ class AgentFlags(AdapterMethods):
     def _missing_flags(self) -> list[str]:
         if self._snapshot is None:
             return []
+        present = {
+            tool_flag(name[len(TOOL_PREFIX) :]) if name.startswith(TOOL_PREFIX) else name
+            for name in self._snapshot.flag_names
+        }
         expected = [FLAG_ENABLED, *(tool_flag(name) for name in self._expected_tools)]
-        return [name for name in expected if name not in self._snapshot.flag_names]
+        return [name for name in expected if name not in present]
 
     def _warn_missing_flags(self) -> None:
         for name in self._missing_flags():
@@ -432,6 +533,34 @@ class AgentFlags(AdapterMethods):
                 what=f"{name} has no flag in Flagsmith. It cannot be turned off from the dashboard",
                 fix=f"create flag {name} (on) in Flagsmith, or rerun starter/seed.py",
             )
+
+    def _warn_shared_tool_flags(self) -> None:
+        by_flag: dict[str, list[str]] = {}
+        for name in self._expected_tools:
+            by_flag.setdefault(tool_flag(name), []).append(name)
+        for flag, names in by_flag.items():
+            if len(names) > 1:
+                self._warn(
+                    flag,
+                    "shared",
+                    code="LFS014",
+                    what=f"tools {', '.join(names)} all use flag {flag}, so one switch "
+                    "turns them all off",
+                    fix="rename the tools so each name gives its own flag",
+                )
+
+    def _warn_if_plain_http(self) -> None:
+        url = urlparse(self._api_url)
+        host = (url.hostname or "").lower()
+        if url.scheme != "http" or _is_local_host(host):
+            return
+        self._warn(
+            "api_url",
+            "plain http",
+            code="LFS005",
+            what=f"api_url {self._api_url} uses plain http, so the server key is sent unencrypted",
+            fix="use https:// for a Flagsmith server outside this machine or private network",
+        )
 
     def _health_url(self) -> str:
         return urljoin(self._api_url, "/health")
@@ -465,6 +594,26 @@ class AgentFlags(AdapterMethods):
             recovery=f'retried once on "{fallback}"',
             fix=f'check the model name in catalog entry "{entry_name}"',
         )
+
+
+def _derive_key(environment_key: str, purpose: str) -> bytes:
+    return hmac.new(
+        environment_key.encode(), f"langchain-flagsmith/{purpose}".encode(), "sha256"
+    ).digest()
+
+
+def _enabled(flags: Any, flag_names: frozenset[str]) -> bool:
+    """The `agent_enabled` toggle. On when the flag does not exist."""
+    return FLAG_ENABLED not in flag_names or flags.is_feature_enabled(FLAG_ENABLED)
+
+
+def _is_local_host(host: str) -> bool:
+    """Loopback, a private IP, a one-word name (e.g. a Docker service) or a reserved suffix."""
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host == "localhost" or "." not in host or host.endswith(_LOCAL_SUFFIXES)
+    return address.is_loopback or address.is_private
 
 
 def _validate(

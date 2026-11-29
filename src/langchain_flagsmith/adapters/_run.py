@@ -39,14 +39,15 @@ def start_run(
     }
     identifier, traits = flags.identify_run(context)
     run = flags.run_config(identifier, traits)
-    update: dict[str, Any] = {STATE_KEY: run.to_dict()}
+    update: dict[str, Any] = {STATE_KEY: flags.seal(run.to_dict())}
     if not run.enabled:
         update["messages"] = [AIMessage(SAFE_MESSAGE)]
     return run, update
 
 
 def blocked_message(flags: AgentFlags, request: Any) -> ToolMessage | None:
-    """The reply for a call to a tool that is off, or None when the tool may run."""
+    """The reply for a call to a tool that is off, or None when the tool may run.
+    A stopped run (kill switch) blocks every tool."""
     call = request.tool_call
     if not flags.tool_blocked(request.state, call["name"]):
         return None
@@ -99,7 +100,10 @@ def report_model_call(
 
 
 def observed_call(flags: AgentFlags, config: RunConfig, call: Callable[[str | None], T]) -> T:
-    """`flags.guarded(config, call)`, then report the call (also when it raises)."""
+    """`flags.guarded(config, call)`, then report the call (also when it raises).
+    A stopped run (kill switch) makes no model call and returns the safe answer."""
+    if flags.stopped(config):
+        return AIMessage(SAFE_MESSAGE)  # type: ignore[return-value]
     refs: list[str | None] = []
 
     def attempt(ref: str | None) -> T:
@@ -119,6 +123,8 @@ def observed_call(flags: AgentFlags, config: RunConfig, call: Callable[[str | No
 async def aobserved_call(
     flags: AgentFlags, config: RunConfig, call: Callable[[str | None], Awaitable[T]]
 ) -> T:
+    if flags.stopped(config):
+        return AIMessage(SAFE_MESSAGE)  # type: ignore[return-value]
     refs: list[str | None] = []
 
     async def attempt(ref: str | None) -> T:

@@ -838,6 +838,7 @@ agent = [
     { name = "langchain", version = "1.4.10", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
     { name = "langchain", version = "1.5.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "langgraph" },
+    { name = "typing-extensions" },
 ]
 langchain = [
     { name = "langchain-core", version = "1.7.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
@@ -872,6 +873,7 @@ requires-dist = [
     { name = "langgraph", marker = "extra == 'agent'", specifier = ">=1.0,<2" },
     { name = "langgraph", marker = "extra == 'langgraph'", specifier = ">=1.0,<2" },
     { name = "requests", specifier = ">=2.31,<3" },
+    { name = "typing-extensions", marker = "extra == 'agent'", specifier = ">=4.7" },
 ]
 provides-extras = ["langchain", "langgraph", "agent"]
 

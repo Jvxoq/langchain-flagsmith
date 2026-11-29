@@ -2,51 +2,34 @@
 
 ## Setup
 
-Install [uv](https://docs.astral.sh/uv/). Python 3.10 or newer works. CI uses 3.12.
+Install [uv](https://docs.astral.sh/uv/). Python 3.10+ works (CI uses 3.12).
 
 ```bash
 git clone https://github.com/Jvxoq/langchain-flagsmith.git langchain-flagsmith && cd langchain-flagsmith
 uv sync --all-extras
 ```
 
-## Lint
+## Checks
 
 ```bash
 uv run ruff check
-uv run ruff format --check
-```
-
-Run `uv run ruff format` to fix formatting. The line length is 100.
-
-## Unit tests
-
-```bash
-uv run pytest tests/unit -q
-```
-
-They need no network and no model key. Use `EchoChatModel` from `langchain_flagsmith.testing` for a fake model.
-
-## End-to-end tests
-
-They run against the real starter stack. Start it first, then run them:
-
-```bash
-./start.sh
-uv run pytest tests/e2e -q
+uv run ruff format --check   # `uv run ruff format` fixes it. Line length 100.
+uv run pytest tests/unit -q  # no network or key. Fake model: EchoChatModel in langchain_flagsmith.testing
+./start.sh && uv run pytest tests/e2e -q  # e2e needs the starter stack
 ```
 
 ## Rules
 
-- Keep the public API in `README.md` and `AGENTS.md` in sync with the code.
+- Keep `README.md` and `AGENTS.md` in sync with the public API.
 - Never put keys in flags, logs, errors or tests.
-- Add an entry to `CHANGELOG.md` for each user-visible change.
-- Every new warning or error code needs an entry in `docs/errors.md`.
+- Add a `CHANGELOG.md` entry per user-visible change.
+- Add a `docs/errors.md` entry per new error code.
 
 ## Releasing
 
-Releases go through `.github/workflows/release.yml`. It runs only when you start it by hand.
+`.github/workflows/release.yml` runs by hand only.
 
-1. Once, on pypi.org and test.pypi.org, add a pending trusted publisher: this repo, workflow `release.yml`, environment `pypi` (or `testpypi`).
-2. Once, in the repo settings, add yourself as a required reviewer on the `pypi` and `testpypi` environments.
-3. Start the workflow from the Actions tab and pick a target. Try `testpypi` first.
-4. Download the `dist` artifact from the run and check it. Approve the publish step only when it looks right.
+1. Once on pypi.org and test.pypi.org: add a pending trusted publisher (this repo, `release.yml`, environment `pypi` or `testpypi`).
+2. Once in repo settings: make yourself required reviewer on both environments.
+3. Start the workflow from Actions. Try `testpypi` first.
+4. Check the `dist` artifact, then approve the publish.

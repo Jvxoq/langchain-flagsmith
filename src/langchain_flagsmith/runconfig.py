@@ -11,7 +11,7 @@ from typing import Any
 from flagsmith.models import Flags
 
 from langchain_flagsmith.catalog import BadRef, BuildFailed, Catalog
-from langchain_flagsmith.errors import WarnOnce, cause_text
+from langchain_flagsmith.errors import WarnOnce
 from langchain_flagsmith.params import Params
 
 FLAG_ENABLED = "agent_enabled"
@@ -50,6 +50,8 @@ class RunConfig:
     run_id: str | None = None
     identifier: str | None = None
     traits: dict[str, Any] = field(default_factory=dict)
+    # The environment-level kill switch at run start. A later flip to off stops the run.
+    env_enabled: bool = True
 
     def tool_enabled(self, tool_name: str) -> bool:
         return self.tools.get(tool_flag(tool_name)[len(TOOL_PREFIX) :], True)
@@ -64,28 +66,39 @@ class RunConfig:
 
 
 _REQUIRED = frozenset(
-    f.name for f in fields(RunConfig) if f.name not in ("run_id", "identifier", "traits")
+    f.name
+    for f in fields(RunConfig)
+    if f.name not in ("run_id", "identifier", "traits", "env_enabled")
 )
+# Key of the signature that `AgentFlags.seal` adds to the state copy of a RunConfig.
+SEAL_KEY = "seal"
 
 
-def stored_config(state_or_cfg: Any) -> RunConfig | None:
-    """The RunConfig in a RunConfig, a run state, or a RunConfig dict. None when there is none."""
+def saved_values(state_or_cfg: Any) -> RunConfig | Mapping[str, Any] | None:
+    """The saved RunConfig, or its plain values, in a run state. None when there is none."""
     if isinstance(state_or_cfg, RunConfig):
         return state_or_cfg
     if not isinstance(state_or_cfg, Mapping):
         # A pydantic or dataclass graph state keeps the config as an attribute.
         saved = getattr(state_or_cfg, STATE_KEY, None)
-        if isinstance(saved, RunConfig):
-            return saved
-        return RunConfig.from_dict(saved) if isinstance(saved, Mapping) else None
+        return saved if isinstance(saved, (RunConfig, Mapping)) else None
     saved = state_or_cfg.get(STATE_KEY)
-    if isinstance(saved, RunConfig):
+    if isinstance(saved, (RunConfig, Mapping)):
         return saved
-    if isinstance(saved, Mapping):
-        return RunConfig.from_dict(saved)
     if saved is None and state_or_cfg.keys() >= _REQUIRED:
-        return RunConfig.from_dict(state_or_cfg)
+        return state_or_cfg
     return None
+
+
+def config_from_values(values: Mapping[str, Any]) -> RunConfig | None:
+    """A RunConfig from plain values. None when a field is missing or has the wrong shape,
+    e.g. a checkpoint written by another version."""
+    if not values.keys() >= _REQUIRED:
+        return None
+    try:
+        return RunConfig.from_dict(values)
+    except (TypeError, ValueError):
+        return None
 
 
 def read_run_config(
@@ -169,12 +182,12 @@ class _Reader:
             )
             return None
         except BuildFailed as exc:
-            self._warn_build_failed(ref, exc.cause)
+            self._warn_build_failed(ref, exc)
             return None
         return ref
 
-    def _warn_build_failed(self, ref: str, cause: BaseException) -> None:
-        missing = cause.name if isinstance(cause, ImportError) and cause.name else None
+    def _warn_build_failed(self, ref: str, failed: BuildFailed) -> None:
+        missing = failed.cause_name
         fix = (
             f"pip install {missing.split('.')[0].replace('_', '-')}"
             if missing
@@ -185,7 +198,7 @@ class _Reader:
             f"build:{ref}",
             code="LFS012",
             what=f'the builder for "{ref}" raised',
-            cause=cause_text(cause),
+            cause=failed.cause,
             fix=fix,
             recovery="this flag uses the default model",
         )
@@ -243,10 +256,13 @@ class _Reader:
         return text if text.strip() else None
 
     def _tools(self) -> dict[str, bool]:
-        return {
-            name[len(TOOL_PREFIX) :]: self._tool_on(self._flag(name))
-            for name in sorted(n for n in self.flag_names if n.startswith(TOOL_PREFIX))
-        }
+        """Keys use the same spelling as `tool_flag`, so `tool_Web-Search` turns off `web_search`.
+        When two flags land on one key, off wins."""
+        tools: dict[str, bool] = {}
+        for name in sorted(n for n in self.flag_names if n.startswith(TOOL_PREFIX)):
+            key = tool_flag(name[len(TOOL_PREFIX) :])[len(TOOL_PREFIX) :]
+            tools[key] = tools.get(key, True) and self._tool_on(self._flag(name))
+        return tools
 
     def _tool_on(self, flag) -> bool:
         """Toggle first, then value (B5). A bad value leaves the tool on."""

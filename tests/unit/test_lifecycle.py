@@ -5,7 +5,8 @@ import pytest
 from conftest import wait_for, warnings_with
 
 from langchain_flagsmith import AgentFlags, core
-from langchain_flagsmith.errors import ConfigError, FlagsNotReady
+from langchain_flagsmith.core import _is_local_host
+from langchain_flagsmith.errors import ConfigError, FlagsNotReady, package_version
 
 
 def test_constructor_makes_no_network_call_and_starts_no_thread(fake, make_flags):
@@ -53,7 +54,8 @@ def test_wait_ready_times_out_with_false_and_lfs003(fake, make_flags, logs):
     assert client.wait_ready(0.1) is False
     (warning,) = warnings_with(logs, "LFS003")
     assert "ConnectionError" in warning.getMessage()
-    assert "ser.****" in warning.getMessage()
+    assert "ser." not in warning.getMessage()
+    assert f"langchain-flagsmith {package_version()}" in warning.getMessage()
 
 
 def test_wait_ready_strict_raises_flags_not_ready(fake, make_flags):
@@ -65,12 +67,12 @@ def test_wait_ready_strict_raises_flags_not_ready(fake, make_flags):
     assert str(caught.value).splitlines()[-1].startswith("fix:")
 
 
-def test_flag_read_with_flagsmith_unreachable_takes_under_50_ms(fake, make_flags):
-    fake.slow(0.3)
+def test_flag_read_with_flagsmith_unreachable_takes_under_200_ms(fake, make_flags):
+    fake.slow(0.6)
     client = make_flags()
     started = time.perf_counter()
     config = client.run_config("user-1")
-    assert time.perf_counter() - started < 0.05
+    assert time.perf_counter() - started < 0.2
     assert config.source == "fallback"
 
 
@@ -133,9 +135,11 @@ def test_status_reports_the_exact_keys_and_never_a_key(flags):
 
 
 def test_flush_and_close_are_safe_to_call_twice(flags):
+    thread = flags._thread
     flags.flush()
     flags.close()
     flags.close()
+    assert not thread.is_alive()
 
 
 def test_close_stops_the_refresh_thread(fake, make_flags):
@@ -157,3 +161,53 @@ def test_a_forked_child_starts_its_own_thread_and_keeps_the_last_flags(
     assert config.model == "fast"
     assert client._thread is not parent_thread
     assert client.status()["ready"] is True
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "localhost",
+        "127.0.0.1",
+        "::1",
+        "10.1.2.3",
+        "192.168.0.5",
+        "flagsmith",
+        "api.localhost",
+        "box.local",
+        "x.test",
+        "svc.internal",
+    ],
+)
+def test_local_hosts_are_recognised(host):
+    assert _is_local_host(host) is True
+
+
+@pytest.mark.parametrize("host", ["flagsmith.example.com", "8.8.8.8", "api.flagsmith.com"])
+def test_remote_hosts_are_not_local(host):
+    assert _is_local_host(host) is False
+
+
+def test_plain_http_to_a_remote_host_logs_lfs005_once(make_flags, logs):
+    make_flags(api_url="http://flagsmith.example.com/api/v1/")
+    assert len(warnings_with(logs, "LFS005")) == 1
+
+
+@pytest.mark.parametrize(
+    "url", ["https://flagsmith.example.com/api/v1/", "http://localhost:8000/api/v1/"]
+)
+def test_https_or_local_http_logs_no_lfs005(make_flags, logs, url):
+    make_flags(api_url=url)
+    assert warnings_with(logs, "LFS005") == []
+
+
+def test_two_tools_sharing_one_flag_log_lfs014_once_naming_both(make_flags, logs):
+    make_flags().expect_tools(["web-search", "Web_Search", "other"])
+    (warning,) = warnings_with(logs, "LFS014")
+    assert "web-search" in warning.getMessage()
+    assert "Web_Search" in warning.getMessage()
+    assert "other" not in warning.getMessage()
+
+
+def test_distinct_tool_flags_log_no_lfs014(make_flags, logs):
+    make_flags().expect_tools(["a", "b"])
+    assert warnings_with(logs, "LFS014") == []

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any, NotRequired
+from typing import Annotated, Any
 
 from langchain.agents.middleware import AgentMiddleware, AgentState, ModelRequest, hook_config
 from langchain.agents.middleware.types import ModelCallResult, ModelResponse
 from langchain_core.messages import SystemMessage
+from typing_extensions import NotRequired  # typing has it only on Python 3.11+
 
 from langchain_flagsmith.adapters._run import (
     aobserved_call,
@@ -19,7 +20,7 @@ from langchain_flagsmith.adapters._run import (
 )
 from langchain_flagsmith.adapters.langchain import model_for, with_metadata
 from langchain_flagsmith.core import AgentFlags
-from langchain_flagsmith.runconfig import RunConfig, stored_config
+from langchain_flagsmith.runconfig import RunConfig
 from langchain_flagsmith.surface import tool_name
 
 
@@ -58,6 +59,7 @@ class FlagsMiddleware(AgentMiddleware[FlagsState, Any, Any]):
         config = self._config_for(request)
 
         async def call(ref: str | None) -> ModelResponse:
+            # A thread, because building a model can block (a client loads its SSL certs).
             return await handler(await asyncio.to_thread(self._request_for, request, config, ref))
 
         return await aobserved_call(self._flags, config, call)
@@ -74,7 +76,7 @@ class FlagsMiddleware(AgentMiddleware[FlagsState, Any, Any]):
         if not self._tools_reported:
             self._tools_reported = True
             self._flags.expect_tools(n for t in request.tools if (n := tool_name(t)))
-        return stored_config(request.state) or self._flags.run_config()
+        return self._flags.config_for(request.state)
 
     def _request_for(
         self, request: ModelRequest, config: RunConfig, ref: str | None

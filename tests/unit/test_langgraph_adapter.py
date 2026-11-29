@@ -1,6 +1,7 @@
 from typing import Any
 
 import pytest
+from conftest import skip_py310_async
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import tool
@@ -124,7 +125,10 @@ async def test_model_swap_follows_the_flag(fake, make_flags, run):
     assert len(smart.calls) == 1
 
 
-async def test_resume_keeps_the_old_config_and_a_new_run_reads_fresh_flags(fake, make_flags, run):
+async def test_resume_keeps_the_old_config_and_a_new_run_reads_fresh_flags(
+    fake, make_flags, run, request
+):
+    skip_py310_async(request)  # the test's own interrupt() needs get_config()
     fast = ScriptedModel(script=[tool_call("get_time"), tool_call("get_time", "c2")])
     flags, graph = make(make_flags, fast, pause=True)
 
@@ -152,7 +156,7 @@ def test_object_state_uses_the_saved_run_config(make_flags):
     from pydantic import BaseModel
 
     flags, _ = make(make_flags, ScriptedModel())
-    saved = {**flags.run_config().to_dict(), "enabled": False}
+    saved = flags.seal({**flags.run_config().to_dict(), "enabled": False})
 
     class PydanticState(BaseModel):
         agent_flags: dict[str, Any] | None = None

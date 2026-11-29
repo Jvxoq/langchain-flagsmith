@@ -6,15 +6,34 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
+keywords = ["langchain", "langgraph", "flagsmith", "feature-flags", "agents", "llm"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Libraries",
+    "Typing :: Typed",
+]
 dependencies = [
     "flagsmith>=6.7,<7",
     "requests>=2.31,<3",
 ]
 
+[project.urls]
+Homepage = "https://github.com/Jvxoq/langchain-flagsmith"
+Repository = "https://github.com/Jvxoq/langchain-flagsmith"
+Issues = "https://github.com/Jvxoq/langchain-flagsmith/issues"
+Changelog = "https://github.com/Jvxoq/langchain-flagsmith/blob/main/CHANGELOG.md"
+
 [project.optional-dependencies]
 langchain = ["langchain-core>=0.3,<2"]
 langgraph = ["langgraph>=1.0,<2", "langchain-core>=0.3,<2"]
-agent = ["langchain>=1.0,<2", "langgraph>=1.0,<2"]
+agent = ["langchain>=1.0,<2", "langgraph>=1.0,<2", "typing-extensions>=4.7"]
 
 [dependency-groups]
 dev = [
@@ -28,11 +47,39 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling>=1.25,<2"]
+requires = ["hatchling>=1.27,<2"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/langchain_flagsmith"]
+include = ["src/langchain_flagsmith/**/*.py", "src/langchain_flagsmith/py.typed"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "src/langchain_flagsmith/**/*.py",
+    "src/langchain_flagsmith/py.typed",
+    "tests",
+    "docs/errors.md",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "pyproject.toml",
+]
+exclude = [
+    "uv.lock",
+    "examples",
+    "Dockerfile",
+    "docker-compose.yml",
+    ".dockerignore",
+    ".python-version",
+    "start.sh",
+    "starter",
+    "deploy",
+    ".github",
+    ".flagsmith",
+    ".env*",
+    "dist",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/unit"]

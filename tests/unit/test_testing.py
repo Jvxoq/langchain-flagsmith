@@ -26,7 +26,7 @@ def test_echo_reply_shows_model_prompt_and_tools():
 
 def test_echo_prompt_is_cut_to_40_characters():
     reply = EchoChatModel().invoke([SystemMessage("x" * 100)])
-    assert f'prompt="{"x" * 40}"' in reply.content
+    assert reply.content == f'[echo model, no key set] model=echo prompt="{"x" * 40}" tools='
 
 
 def test_echo_with_no_system_message_or_tools_has_empty_fields():
@@ -36,8 +36,9 @@ def test_echo_with_no_system_message_or_tools_has_empty_fields():
 
 def test_bind_tools_leaves_the_original_model_unchanged():
     model = EchoChatModel()
-    model.bind_tools([get_time])
+    bound = model.bind_tools([get_time])
     assert model.tool_names == []
+    assert bound.tool_names == ["get_time"]
 
 
 def test_fake_edits_show_up_in_the_next_refresh():
@@ -50,7 +51,7 @@ def test_fake_edits_show_up_in_the_next_refresh():
         assert client.run_config().model == "smart"
         fake.set("llm_model", "smart", enabled=False)
         client._refresh()
-        assert client.run_config().model != "smart"
+        assert client.run_config().model is None
     finally:
         client.close()
 
