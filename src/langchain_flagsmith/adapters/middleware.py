@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any
+from typing import Annotated, Any, NotRequired
 
 from langchain.agents.middleware import AgentMiddleware, AgentState, ModelRequest, hook_config
 from langchain.agents.middleware.types import ModelCallResult, ModelResponse
 from langchain_core.messages import SystemMessage
-from typing_extensions import NotRequired  # typing has it only on Python 3.11+
 
 from langchain_flagsmith.adapters._run import (
     aobserved_call,

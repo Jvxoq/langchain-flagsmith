@@ -4,6 +4,7 @@
 
 First release.
 
+- Python 3.11 or newer is now required. Python 3.10 reached end of life in October 2026.
 - `AgentFlags` client: no network in the constructor, background refresh, `wait_ready`, `status`, `flush`, `close`.
 - `Catalog` with `Fixed` and `Open` entries. A flag value names the model. Keys stay in code.
 - `RunConfig` in the `agent_flags` state key: model, params, prompt, tools, kill switch, variants, source.

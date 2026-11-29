@@ -19,7 +19,7 @@ from langchain_flagsmith.runconfig import (
 
 
 def current_config() -> dict[str, Any] | None:
-    """The running graph's config. None outside a graph, or on Python 3.10 inside async code."""
+    """The running graph's config. None outside a graph."""
     try:
         from langgraph.config import get_config
 

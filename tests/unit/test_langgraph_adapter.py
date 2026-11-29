@@ -1,7 +1,6 @@
 from typing import Any
 
 import pytest
-from conftest import skip_py310_async
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import tool
@@ -125,10 +124,7 @@ async def test_model_swap_follows_the_flag(fake, make_flags, run):
     assert len(smart.calls) == 1
 
 
-async def test_resume_keeps_the_old_config_and_a_new_run_reads_fresh_flags(
-    fake, make_flags, run, request
-):
-    skip_py310_async(request)  # the test's own interrupt() needs get_config()
+async def test_resume_keeps_the_old_config_and_a_new_run_reads_fresh_flags(fake, make_flags, run):
     fast = ScriptedModel(script=[tool_call("get_time"), tool_call("get_time", "c2")])
     flags, graph = make(make_flags, fast, pause=True)
 

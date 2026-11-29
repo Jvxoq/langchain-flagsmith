@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 
 import pytest
-from conftest import skip_py310_async, wait_for
+from conftest import wait_for
 from langchain.agents import create_agent
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import tool
@@ -111,8 +111,7 @@ async def test_the_run_config_is_written_to_state(fake, make_flags, run):
     assert result["agent_flags"]["model"] == "smart"
 
 
-async def test_user_and_role_reach_the_flags(fake, make_flags, run, request):
-    skip_py310_async(request)
+async def test_user_and_role_reach_the_flags(fake, make_flags, run):
     fake.add_segment("beta", "role", "beta", {"llm_model": "smart"})
     fast = ScriptedModel(script=[AIMessage("from fast")])
     smart = ScriptedModel(script=[AIMessage("from smart")])
@@ -130,7 +129,7 @@ async def test_user_and_role_reach_the_flags(fake, make_flags, run, request):
 
 
 async def test_user_and_role_in_the_runtime_context_reach_the_flags(fake, make_flags, run):
-    # The way to pass the user on Python 3.10 async, where the run config is out of reach.
+    # The user can also come from the runtime context instead of configurable.
     fake.add_segment("beta", "role", "beta", {"llm_model": "smart"})
     smart = ScriptedModel(script=[AIMessage("from smart")])
     _, agent = build(make_flags, ScriptedModel(), smart)

@@ -26,7 +26,7 @@ def search_docs(query: str) -> str:
 @tool
 def get_time() -> str:
     """Return the current UTC time."""
-    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    return dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
 TOOLS = {"tool_search_docs": search_docs, "tool_get_time": get_time}

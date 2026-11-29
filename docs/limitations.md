@@ -4,7 +4,6 @@ These are not built in 0.1.0. Each one is future work if the package continues.
 
 | Limit | What happens today | Work-around |
 |---|---|---|
-| Python 3.10 async loses `configurable` in middleware | On Python 3.10, LangGraph cannot read the run config inside async code. So `await agent.ainvoke(..., config={"configurable": {"user_id": ...}})` reaches the flags with no user, and the run gets the default flags. | Pass the user as `context={"user_id": ..., "traits": {...}}`, or use Python 3.11+. |
 | `wrap_graph` sets only `configurable` | A flag cannot set `recursion_limit` or another top-level run config key. The graph keeps its own value. | Set it in code, or read a `configurable` value in the graph. |
 | Prompt flag only replaces | `system_prompt` replaces the call's first system message. There is no "add to the prompt" mode. A call with no system message gets no prompt added. | Give the agent a system prompt in code, so the flag has one to replace. |
 | No sync, init or custom-flag helpers | There is no command that creates flags from code, no `init` helper and no `flags.value(name)` for the app's own flags. | Create flags with `starter/seed.py` or the dashboard. Read other flags with the Flagsmith SDK. |

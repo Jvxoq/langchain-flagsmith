@@ -1,5 +1,4 @@
 import logging
-import sys
 import time
 from collections.abc import Callable
 
@@ -71,12 +70,6 @@ def flags(make_flags):
     client = make_flags()
     assert client.wait_ready(2)
     return client
-
-
-def skip_py310_async(request) -> None:
-    """LangGraph cannot read the run config inside async code on Python 3.10 (no task context)."""
-    if sys.version_info < (3, 11) and request.node.callspec.params.get("run") == "ainvoke":
-        pytest.skip("LangGraph get_config() does not work in async code on Python 3.10")
 
 
 @pytest.fixture(params=["invoke", "ainvoke"])

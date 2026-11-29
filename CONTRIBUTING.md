@@ -2,7 +2,7 @@
 
 ## Setup
 
-Install [uv](https://docs.astral.sh/uv/). Python 3.10+ works (CI uses 3.12).
+Install [uv](https://docs.astral.sh/uv/). Python 3.11+ works (CI uses 3.12).
 
 ```bash
 git clone https://github.com/Jvxoq/langchain-flagsmith.git langchain-flagsmith && cd langchain-flagsmith
