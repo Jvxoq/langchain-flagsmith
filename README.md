@@ -110,7 +110,7 @@ It also runs two full demo agents on ports 8080 and 8081. Stop everything with `
 Pass a `user_id` and traits, and Flagsmith picks the values for that user.
 
 ```python
-config={"configurable": {"user_id": "u1", "traits": {"role": "beta"}}}
+config = {"configurable": {"user_id": "u1", "traits": {"role": "beta"}}}
 ```
 
 - **Segments**: the demo segment `beta` (`role = beta`) gets `llm_model = smart`.
