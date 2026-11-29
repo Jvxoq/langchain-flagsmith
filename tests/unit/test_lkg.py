@@ -15,6 +15,7 @@ def test_document_is_written_after_each_good_fetch_and_read_back(fake, make_flag
     assert lkg.read(path, client._lkg_secret)["api_key"] == "fake-environment"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no POSIX file modes")
 def test_restart_file_has_mode_600(fake, make_flags, tmp_path):
     path = tmp_path / "env.json"
     make_flags(lkg_path=path).wait_ready(2)
@@ -89,14 +90,14 @@ def test_default_path_uses_xdg_cache_home_and_hides_the_key(monkeypatch, tmp_pat
 
 def test_default_path_falls_back_to_home_cache(monkeypatch, tmp_path):
     monkeypatch.delenv("XDG_CACHE_HOME", raising=False)
-    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setattr(lkg.Path, "home", classmethod(lambda cls: tmp_path))
     assert lkg.default_path("ser.x").parent == tmp_path / ".cache" / "langchain-flagsmith"
 
 
 def test_read_works_where_the_platform_has_no_getuid(tmp_path, monkeypatch):
     path = tmp_path / "env.json"
     lkg.write(path, {"a": 1})
-    monkeypatch.delattr(lkg.os, "getuid")
+    monkeypatch.delattr(lkg.os, "getuid", raising=False)
     assert lkg.read(path) == {"a": 1}
 
 
@@ -108,7 +109,7 @@ def test_restart_file_is_used_where_the_platform_has_no_getuid(
     client = make_flags(lkg_path=path)
     client.wait_ready(2)
     fake.fail()
-    monkeypatch.delattr(lkg.os, "getuid")
+    monkeypatch.delattr(lkg.os, "getuid", raising=False)
     config = make_flags(lkg_path=path).run_config()
     assert config.source == "lkg"
     assert config.tools["get_time"] is False
