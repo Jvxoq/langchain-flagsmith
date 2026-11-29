@@ -114,8 +114,10 @@ jobs:
         run: |
           set -euo pipefail
           uv venv --python "${{ matrix.python }}" "$RUNNER_TEMP/venv"
-          if [ -d "$RUNNER_TEMP/venv/Scripts" ]; then bin="$RUNNER_TEMP/venv/Scripts"; else bin="$RUNNER_TEMP/venv/bin"; fi
-          echo "PY=$bin/python" >> "$GITHUB_ENV"
+          # Windows venvs keep python.exe in Scripts/, and uv needs the .exe in the path.
+          if [ -d "$RUNNER_TEMP/venv/Scripts" ]; then py="$RUNNER_TEMP/venv/Scripts/python.exe"; else py="$RUNNER_TEMP/venv/bin/python"; fi
+          test -x "$py"
+          echo "PY=$py" >> "$GITHUB_ENV"
 
       - name: Install the wheel (core only) and import it
         run: |
