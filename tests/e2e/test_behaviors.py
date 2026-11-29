@@ -61,12 +61,12 @@ def test_kill_switch(port):
 
 
 def test_prerequisites(port):
-    """gateway_ready off: a beta user falls back to `fast` (seeded order, spike S0.6)."""
+    """gateway_ready off: a beta user falls back to `fast` (seeded order)."""
     flipmod.flip("gateway_ready", "off")
     try:
         wait_for(port, lambda r: r["config"]["model"] == "fast", role="beta")
     except AssertionError:
-        # D15: the override won, so use a free user with llm_model=smart for everyone.
+        # The segment override won, so use a free user with llm_model=smart for everyone.
         flipmod.flip("llm_model", "smart")
         wait_for(port, lambda r: r["config"]["model"] == "fast", role="free")
 
@@ -191,7 +191,7 @@ def _wait_flagsmith(seconds: int = 120) -> None:
 
 
 def test_usage_counts():
-    """Counts cannot be read back (spike S0.9). Check the send happens and nothing warns."""
+    """Flagsmith has no API to read counts back. Check the send happens and nothing warns."""
     lfs_before = {s: helpers.log_count(s, "LFS") for s in helpers.PORTS.values()}
     # Flagsmith 2.295 logs "No replicas set up." once per request, so this counts usage POSTs.
     post = ("route=/api/v1/analytics/flags/", "No replicas set up.")

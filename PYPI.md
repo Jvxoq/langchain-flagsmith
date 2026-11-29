@@ -16,7 +16,7 @@ Add `[langgraph]` for hand-built LangGraph graphs, or `[agent]` to also install 
 
 ## What is this?
 
-`langchain-flagsmith` lets you control a LangChain agent from [Flagsmith](https://www.flagsmith.com/) feature flags. Flip a flag and the running agent picks it up in seconds. No redeploy.
+`langchain-flagsmith` lets you control a LangChain agent from [Flagsmith](https://www.flagsmith.com/) feature flags. Flip a flag and the running agent picks it up on its next refresh. No redeploy.
 
 One flag each for:
 
@@ -28,6 +28,10 @@ One flag each for:
 Segments and percentage splits work too, so you can give one model to beta users or A/B test a prompt.
 
 ## Usage
+
+```bash
+pip install "langchain-flagsmith[agent]" langchain-openai
+```
 
 ```python
 import os
@@ -45,6 +49,7 @@ flags = AgentFlags(
             Fixed("smart", lambda: ChatOpenAI(model="gpt-4o")),
         ],
     ),
+    refresh_interval=5,  # seconds between flag fetches. Default 60. A webhook is instant.
 )
 
 agent = create_agent(ChatOpenAI(model="gpt-4o-mini"), tools=[], middleware=[flags.middleware()])

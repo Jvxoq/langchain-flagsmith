@@ -1,6 +1,6 @@
 # Known limitations
 
-These are not built in 0.1.0. Each one is future work if the package continues.
+These are not built in 0.1.0. Each row gives a work-around.
 
 | Limit | What happens today | Work-around |
 |---|---|---|

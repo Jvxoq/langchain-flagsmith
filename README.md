@@ -1,7 +1,8 @@
 # langchain-flagsmith
 
 The Flagsmith integration for LangChain and LangGraph.
-Control a LangChain agent's model, prompt, tools and kill switch from Flagsmith flags. A flip reaches the running agent in seconds. No redeploy.
+Control a LangChain agent's model, prompt, tools and kill switch from Flagsmith flags. A flip reaches the running agent on its next refresh. No redeploy.
+The refresh runs every 60 seconds by default. Set `refresh_interval=5`, or add the webhook, for seconds.
 Works with `create_agent` and hand-built LangGraph graphs.
 
 **RunConfig** is the plain-values record one run uses: model, params, prompt, tools, kill switch, variants, source.
