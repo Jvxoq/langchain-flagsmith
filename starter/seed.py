@@ -36,7 +36,7 @@ WEBHOOK_URLS = [
 
 
 def webhook_urls() -> list[str]:
-    """Webhook targets. WEBHOOK_BASE_URL (e.g. https://app.onrender.com) points them at one app."""
+    """Webhook targets. WEBHOOK_BASE_URL (e.g. https://agent.example.com) points them at one app."""
     base = os.environ.get("WEBHOOK_BASE_URL", "").strip().rstrip("/")
     return [f"{base}/flagsmith/webhook"] if base else list(WEBHOOK_URLS)
 
@@ -148,7 +148,7 @@ def main() -> None:
     env = api.get_or_create_env(proj["id"], "Development")
     ek, pid = env["api_key"], proj["id"]
 
-    # 3. flags with the permanent `agent` tag (the API does not enforce it, see spike S0.5)
+    # 3. flags with the permanent `agent` tag (the API does not enforce it)
     tag = api.get_or_create_tag(pid, "agent", permanent=True)
     F = {}
     existing = api.list_features(pid)
@@ -182,7 +182,7 @@ def main() -> None:
     for url in urls:
         api.get_or_create_webhook(ek, url, secret, existing=hooks)
 
-    # Experiments store events in the Flagsmith database (spike S0.2)
+    # Experiments store events in the Flagsmith database
     api.enable_flagsmith_database_warehouse(ek)
 
     # Experiment parts (T5.3): the B14 metrics and one draft experiment on system_prompt

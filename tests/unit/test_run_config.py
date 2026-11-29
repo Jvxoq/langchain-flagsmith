@@ -1,5 +1,7 @@
 import json
+import threading
 
+import pytest
 from conftest import warnings_with
 
 from langchain_flagsmith import Catalog, Fixed, Open
@@ -199,6 +201,75 @@ def test_default_identify_follows_the_documented_lookup_order(flags):
     assert flags.identify_run(object()) == (None, {})
 
 
+def test_logged_in_identity_beats_a_caller_supplied_user_id_in_configurable(flags):
+    ctx = {
+        "configurable": {"user_id": "admin-user", "traits": {"plan": "enterprise"}},
+        "server_info": {"user": {"identity": "real-user"}},
+    }
+    assert flags.identify_run(ctx) == ("real-user", {})
+
+
+def test_logged_in_identity_beats_a_caller_supplied_user_id_in_context(flags):
+    ctx = {
+        "context": {"user_id": "admin-user"},
+        "server_info": {"user": {"identity": "real-user"}},
+    }
+    assert flags.identify_run(ctx) == ("real-user", {})
+
+
+def test_caller_cannot_borrow_another_users_identity_override_to_enable_a_tool(fake, flags):
+    fake.set("tool_admin", "off")
+    fake.add_identity_override("admin-user", "tool_admin", "on")
+    flags._refresh()
+    ctx = {
+        "configurable": {"user_id": "admin-user"},
+        "server_info": {"user": {"identity": "real-user"}},
+    }
+    identifier, traits = flags.identify_run(ctx)
+    assert flags.run_config(identifier, traits).tool_enabled("admin") is False
+
+
+def test_a_blank_server_identity_falls_back_to_the_callers_user_id(flags):
+    ctx = {
+        "configurable": {"user_id": "u1"},
+        "server_info": {"user": {"identity": ""}},
+    }
+    assert flags.identify_run(ctx) == ("u1", {})
+
+
+def test_configurable_user_id_is_used_when_there_is_no_server_info(flags):
+    assert flags.identify_run({"configurable": {"user_id": "u1"}}) == ("u1", {})
+
+
+def test_tool_flag_with_a_dash_turns_the_tool_off(fake, flags):
+    fake.set("tool_web-search", "on", enabled=False)
+    flags._refresh()
+    config = flags.run_config()
+    assert config.tool_enabled("web-search") is False
+    assert flags.allowed_tools(config, [{"name": "web-search"}]) == []
+
+
+def test_tool_flag_with_capital_letters_turns_the_tool_off(fake, flags):
+    fake.set("tool_Web_Search", "on", enabled=False)
+    flags._refresh()
+    assert flags.run_config().tool_enabled("Web_Search") is False
+
+
+def test_two_flags_for_one_tool_name_turn_it_off_when_either_is_off(fake, flags):
+    fake.set("tool_web_search", "on")
+    fake.set("tool_Web-Search", "on", enabled=False)
+    flags._refresh()
+    assert flags.run_config().tool_enabled("web_search") is False
+
+
+def test_expected_tool_with_a_dash_is_not_reported_missing(fake, make_flags):
+    fake.set("tool_web-search", "on")
+    client = make_flags()
+    client.expect_tools(["web-search"])
+    client.wait_ready(2)
+    assert "tool_web_search" not in client.status()["missing_flags"]
+
+
 def test_custom_identify_wins_over_the_default_lookup(make_flags):
     client = make_flags(identify=lambda ctx: (ctx["who"], {"role": "beta"}))
     assert client.identify_run({"who": "u1", "context": {"user_id": "ignored"}}) == (
@@ -308,3 +379,89 @@ def test_llm_params_that_is_not_a_json_object_falls_back(fake, make_flags, logs)
     assert client.run_config().params == {}
     assert "llm_params" in client.run_config().fallbacks
     assert len(warnings_with(logs, "LFS011")) == 1
+
+
+def test_traits_are_dropped_from_the_run_config_when_experiments_are_off(fake, make_flags):
+    fake.add_segment("beta", "role", "beta", {"llm_model": "smart"})
+    client = make_flags()
+    assert client.wait_ready(2)
+    config = client.run_config("u1", {"role": "beta"})
+    assert config.traits == {}
+    assert config.model == "smart"
+
+
+def test_traits_are_kept_in_the_run_config_when_experiments_are_on(make_flags):
+    client = make_flags(experiments=True)
+    assert client.wait_ready(2)
+    assert client.run_config("u1", {"role": "beta"}).traits == {"role": "beta"}
+
+
+def test_sealed_state_copy_is_trusted(fake, flags):
+    sealed = flags.seal(flags.run_config().to_dict())
+    fake.set("llm_model", "smart")
+    flags._refresh()
+    assert flags.config_for({"agent_flags": sealed}).model == "fast"
+
+
+def test_changed_value_with_the_old_seal_falls_back_to_fresh_flags_and_logs_lfs015(
+    fake, flags, logs
+):
+    sealed = flags.seal(flags.run_config().to_dict())
+    fake.set("llm_model", "smart")
+    flags._refresh()
+    config = flags.config_for({"agent_flags": {**sealed, "model": "fast", "enabled": False}})
+    assert config.model == "smart"
+    assert config.enabled is True
+    assert len(warnings_with(logs, "LFS015")) == 1
+
+
+def test_unsealed_state_copy_falls_back_to_fresh_flags_and_logs_lfs015(fake, flags, logs):
+    plain = {**flags.run_config().to_dict(), "model": "smart"}
+    assert flags.config_for({"agent_flags": plain}).model == "fast"
+    assert len(warnings_with(logs, "LFS015")) == 1
+
+
+def test_run_config_object_in_state_is_trusted_without_a_seal(flags, logs):
+    config = flags.run_config()
+    assert flags.config_for({"agent_flags": config}) is config
+    assert warnings_with(logs, "LFS015") == []
+
+
+def test_sealed_but_partial_state_copy_falls_back_without_a_crash(flags):
+    partial = flags.seal({"model": "smart", "enabled": True})
+    assert flags.config_for({"agent_flags": partial}).model == "fast"
+
+
+@pytest.mark.parametrize("junk", ["garbage", ["model"], 7])
+def test_agent_flags_that_is_not_a_dict_falls_back_without_a_crash(flags, junk):
+    assert flags.config_for({"agent_flags": junk}).model == "fast"
+
+
+def test_readers_never_see_a_mix_while_refreshes_swap_the_snapshot(fake, flags):
+    errors, stop = [], threading.Event()
+
+    def read():
+        while not stop.is_set():
+            try:
+                config = flags.run_config()
+                # Every swap flips model and prompt together, so a mix would show here.
+                assert (config.model, config.prompt) in {("fast", "p-fast"), ("smart", "p-smart")}
+                assert config.enabled is True
+            except Exception as exc:
+                errors.append(exc)
+
+    fake.set("llm_model", "fast")
+    fake.set("system_prompt", "p-fast")
+    flags._refresh()
+    readers = [threading.Thread(target=read) for _ in range(4)]
+    for reader in readers:
+        reader.start()
+    for number in range(60):
+        name = "smart" if number % 2 == 0 else "fast"
+        fake.set("llm_model", name)
+        fake.set("system_prompt", f"p-{name}")
+        flags._refresh()
+    stop.set()
+    for reader in readers:
+        reader.join()
+    assert errors == []

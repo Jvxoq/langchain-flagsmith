@@ -152,7 +152,7 @@ def test_object_state_uses_the_saved_run_config(make_flags):
     from pydantic import BaseModel
 
     flags, _ = make(make_flags, ScriptedModel())
-    saved = {**flags.run_config().to_dict(), "enabled": False}
+    saved = flags.seal({**flags.run_config().to_dict(), "enabled": False})
 
     class PydanticState(BaseModel):
         agent_flags: dict[str, Any] | None = None

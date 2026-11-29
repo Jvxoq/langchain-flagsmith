@@ -11,6 +11,7 @@ from scripted import ScriptedModel
 
 from langchain_flagsmith import Catalog, Fixed
 from langchain_flagsmith.params import OpenAIParams
+from langchain_flagsmith.runconfig import SAFE_MESSAGE
 from langchain_flagsmith.testing import EchoChatModel
 
 
@@ -83,7 +84,7 @@ async def test_flag_picks_the_model_from_the_catalog(fake, echo_catalog, make_fl
 
 
 async def test_state_holding_the_run_config_is_enough(echo_flags, run):
-    state = {"messages": [], "agent_flags": echo_flags.run_config().to_dict()}
+    state = {"messages": [], "agent_flags": echo_flags.seal(echo_flags.run_config().to_dict())}
     reply = await run(echo_flags.model(state, EchoChatModel(model_name="mine")), ASK)
     assert "model=fast" in reply.content
 
@@ -208,3 +209,17 @@ def test_missing_extra_raises_lfs001_with_the_install_command():
         'LFS001 pip install "langchain-flagsmith[agent]"',
         'LFS001 pip install "langchain-flagsmith[langgraph]"',
     ]
+
+
+async def test_model_with_the_kill_switch_off_answers_safely_and_calls_no_model(
+    fake, make_flags, run
+):
+    fake.set("agent_enabled", None, enabled=False)
+    fast = ScriptedModel()
+    flags = make_flags(catalog=Catalog("fast", [Fixed("fast", lambda: fast)]))
+    assert flags.wait_ready(2)
+
+    reply = await run(flags.model(flags.run_config(), fast), ASK)
+
+    assert reply.content == SAFE_MESSAGE
+    assert fast.calls == []

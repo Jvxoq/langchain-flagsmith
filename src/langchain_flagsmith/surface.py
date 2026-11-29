@@ -6,7 +6,7 @@ from types import ModuleType
 from typing import Any
 
 from langchain_flagsmith.errors import MissingExtraError
-from langchain_flagsmith.runconfig import RunConfig, stored_config
+from langchain_flagsmith.runconfig import RunConfig
 
 try:  # LangGraph reads the annotation of `node` at run time, so it must resolve
     from langchain_core.runnables import RunnableConfig
@@ -27,8 +27,9 @@ class AdapterMethods:
     """Mixed into AgentFlags. Needs `run_config` and `guarded` from it."""
 
     def config_for(self, state_or_cfg: Any) -> RunConfig:
-        """The run's RunConfig from a run state or a RunConfig. Reads fresh flags if it has none."""
-        return stored_config(state_or_cfg) or self.run_config()  # type: ignore[attr-defined]
+        """The run's RunConfig from a run state or a RunConfig. Reads fresh flags if it has none,
+        or if the state copy has no valid seal (LFS015)."""
+        return self._trusted_config(state_or_cfg) or self.run_config()  # type: ignore[attr-defined]
 
     def prompt(self, state_or_cfg: Any, default: str | None = None) -> str | None:
         prompt = self.config_for(state_or_cfg).prompt
@@ -40,7 +41,22 @@ class AdapterMethods:
         return [t for t in tools if (name := tool_name(t)) is None or config.tool_enabled(name)]
 
     def tool_blocked(self, state_or_cfg: Any, name: str) -> bool:
-        return not self.config_for(state_or_cfg).tool_enabled(name)
+        """True when the tool is off, or the whole run is stopped by the kill switch."""
+        config = self.config_for(state_or_cfg)
+        return self.stopped(config) or not config.tool_enabled(name)  # type: ignore[attr-defined]
+
+    def wrap(self, model: Any) -> Any:
+        """The chat model with its model, prompt, tools and settings read from flags per call.
+        Wrap it where it is built, before `bind_tools`. Needs the `langchain` extra."""
+        return self._adapter("wrap", "langchain", "flags.wrap()").wrap_model(self, model)
+
+    def wrap_graph(self, graph: Any, configurable: Callable[[RunConfig], Any]) -> Any:
+        """The graph with per-run `configurable` values from flags, for apps that read them
+        themselves, e.g. `configurable=lambda run: {"model": run.model}`. None keeps the app's
+        own value. Needs the `langchain` extra."""
+        return self._adapter("wrap", "langchain", "flags.wrap_graph()").wrap_graph(
+            self, graph, configurable
+        )
 
     def model(self, state_or_cfg: Any, default: Any = None) -> Any:
         """A chat model for this run: the flagged one, or `default`. Needs the `langchain` extra."""

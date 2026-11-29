@@ -1,5 +1,6 @@
 import json
 import tempfile
+from importlib.metadata import PackageNotFoundError
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,7 @@ from langchain_flagsmith.errors import (
     cause_text,
     format_message,
     mask_keys,
+    package_version,
 )
 
 KEY = "ser.fakefakefakefake"
@@ -47,6 +49,11 @@ def lfs004(fake, make_flags, logs):
     fake.fail(status=401)
     make_flags().wait_ready(0.05)
     return logged(logs, "LFS004")
+
+
+def lfs005(fake, make_flags, logs):
+    make_flags(api_url="http://flagsmith.example.com/api/v1/")
+    return logged(logs, "LFS005")
 
 
 def lfs010(fake, make_flags, logs):
@@ -82,6 +89,30 @@ def lfs013(fake, make_flags, logs):
     client.wait_ready(1)
     client.run_config()
     return logged(logs, "LFS013")
+
+
+def lfs014(fake, make_flags, logs):
+    make_flags().expect_tools(["web-search", "Web_Search"])
+    return logged(logs, "LFS014")
+
+
+def lfs015(fake, make_flags, logs):
+    client = make_flags()
+    client.wait_ready(1)
+    client.config_for({"agent_flags": {**client.run_config().to_dict(), "seal": "forged"}})
+    return logged(logs, "LFS015")
+
+
+def lfs016(fake, make_flags, logs):
+    from langchain_core.messages import HumanMessage
+
+    from langchain_flagsmith.testing import EchoChatModel
+
+    fake.set("llm_model", "smart")
+    client = make_flags(catalog=None)
+    client.wait_ready(1)
+    client.wrap(EchoChatModel(model_name="own")).invoke([HumanMessage("hi")])
+    return logged(logs, "LFS016")
 
 
 def lfs020(fake, make_flags, logs):
@@ -133,10 +164,14 @@ SCENARIOS = {
     "LFS002": lfs002,
     "LFS003": lfs003,
     "LFS004": lfs004,
+    "LFS005": lfs005,
     "LFS010": lfs010,
     "LFS011": lfs011,
     "LFS012": lfs012,
     "LFS013": lfs013,
+    "LFS014": lfs014,
+    "LFS015": lfs015,
+    "LFS016": lfs016,
     "LFS020": lfs020,
     "LFS021": lfs021,
     "LFS030": lfs030,
@@ -231,5 +266,45 @@ def test_missing_extra_is_an_import_error_with_the_install_command():
 
 
 @pytest.mark.parametrize("code", CODES)
-def test_every_code_has_a_heading_in_the_errors_doc(code):
-    assert f"## {code}" in ERRORS_DOC.read_text().splitlines()
+def test_every_code_has_a_row_in_the_errors_doc(code):
+    assert any(line.startswith(f"| {code} |") for line in ERRORS_DOC.read_text().splitlines())
+
+
+def test_package_version_is_unknown_when_the_package_is_not_installed(monkeypatch):
+    def missing(name):
+        raise PackageNotFoundError(name)
+
+    monkeypatch.setattr("langchain_flagsmith.errors.version", missing)
+    assert package_version() == "unknown"
+
+
+def test_provider_keys_and_bearer_tokens_are_masked():
+    text = (
+        "sk-ant-api03-abcdefgh12345678 sk-proj-AbCd_1234efgh5678 Authorization: Bearer abc.def-123"
+    )
+    assert mask_keys(text) == "sk-**** sk-**** Authorization: Bearer ****"
+
+
+def test_short_sk_words_are_left_alone():
+    text = "the sk-learn task, sk-short and desk-abcdefghijklmnopqrstuvwxyz stay"
+    assert mask_keys(text) == text
+
+
+def test_bearer_masks_the_authorization_value_and_long_bare_tokens_only():
+    assert mask_keys("Authorization:Bearer short") == "Authorization:Bearer ****"
+    assert mask_keys("bearer abcdefghij1234567890") == "bearer ****"
+    assert mask_keys("Bearer token expired") == "Bearer token expired"
+
+
+def test_lfs015_says_unsealed_for_a_copy_with_no_seal(fake, make_flags, logs):
+    client = make_flags()
+    client.wait_ready(1)
+    client.config_for({"agent_flags": client.run_config().to_dict()})
+    assert "has no seal" in logged(logs, "LFS015")
+
+
+def test_lfs015_says_shape_for_a_valid_seal_with_wrong_values(fake, make_flags, logs):
+    client = make_flags()
+    client.wait_ready(1)
+    client.config_for({"agent_flags": client.seal({"model": "smart", "enabled": True})})
+    assert "do not fit this version" in logged(logs, "LFS015")

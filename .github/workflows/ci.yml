@@ -29,6 +29,10 @@ jobs:
       - name: Unit tests
         run: uv run pytest tests/unit -q
 
+      # The lowest versions pyproject.toml allows. A floor that is too low fails here.
+      - name: Unit tests on minimum dependency versions
+        run: uv run --resolution lowest-direct --all-extras --python 3.11 pytest tests/unit -q
+
       - uses: docker/setup-buildx-action@v3
 
       - name: Build the example image (layer cache)
@@ -56,3 +60,87 @@ jobs:
       - name: Logs on failure
         if: failure()
         run: docker compose logs --tail 100
+
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Build
+        run: uv build
+
+      - name: Check the built files
+        run: |
+          set -euo pipefail
+          uvx twine check --strict dist/*
+          unzip -l dist/*.whl | grep -q "langchain_flagsmith/py.typed"
+          if unzip -l dist/*.whl | grep -qE "examples/|tests/|starter/"; then
+            echo "wheel contains examples/, tests/ or starter/ files"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  # Test the wheel users install, not the source folder: the tests run with src/
+  # deleted, so a file missing from the wheel fails here.
+  wheel:
+    needs: build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.11", "3.12", "3.13"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - uses: astral-sh/setup-uv@v6
+
+      - name: Fresh venv
+        run: |
+          set -euo pipefail
+          uv venv --python "${{ matrix.python }}" "$RUNNER_TEMP/venv"
+          # Windows venvs keep python.exe in Scripts/, and uv needs the .exe in the path.
+          if [ -d "$RUNNER_TEMP/venv/Scripts" ]; then py="$RUNNER_TEMP/venv/Scripts/python.exe"; else py="$RUNNER_TEMP/venv/bin/python"; fi
+          test -x "$py"
+          echo "PY=$py" >> "$GITHUB_ENV"
+
+      - name: Install the wheel (core only) and import it
+        run: |
+          set -euo pipefail
+          uv pip install --python "$PY" dist/*.whl
+          "$PY" -c "import langchain_flagsmith as m; print(m.__version__)"
+
+      - name: Install the extras and test tools
+        run: |
+          set -euo pipefail
+          wheel=$(ls dist/*.whl)
+          uv pip install --python "$PY" "${wheel}[agent,langgraph]" \
+            "pytest>=8,<10" "pytest-asyncio>=0.24,<2" "langchain-openai>=0.3,<2"
+
+      - name: Unit tests against the installed wheel
+        run: |
+          set -euo pipefail
+          # Some tests read repo files (docs/errors.md, starter/), so keep the checkout
+          # and delete only src/: the package can then come only from the wheel.
+          rm -rf src
+          "$PY" -c "import langchain_flagsmith as m, sys; p = m.__file__; print(p); sys.exit('site-packages' not in p)"
+          "$PY" -m pytest tests/unit -q

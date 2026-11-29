@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import pytest
 from conftest import wait_for
 from langchain.agents import create_agent
@@ -6,6 +8,7 @@ from langchain_core.tools import tool
 from scripted import ScriptedModel, tool_call
 
 from langchain_flagsmith import Catalog, Fixed
+from langchain_flagsmith.adapters._run import start_run
 from langchain_flagsmith.runconfig import BLOCKED_TOOL_MESSAGE, SAFE_MESSAGE
 
 RAN: list[str] = []
@@ -125,6 +128,17 @@ async def test_user_and_role_reach_the_flags(fake, make_flags, run):
     assert wait_for(lambda: len(smart.calls) == 1)
 
 
+async def test_user_and_role_in_the_runtime_context_reach_the_flags(fake, make_flags, run):
+    # The user can also come from the runtime context instead of configurable.
+    fake.add_segment("beta", "role", "beta", {"llm_model": "smart"})
+    smart = ScriptedModel(script=[AIMessage("from smart")])
+    _, agent = build(make_flags, ScriptedModel(), smart)
+
+    beta = await run(agent, ASK, context={"user_id": "u2", "traits": {"role": "beta"}})
+
+    assert beta["agent_flags"]["model"] == "smart"
+
+
 class SpyExperiments:
     def __init__(self):
         self.calls = []
@@ -165,3 +179,82 @@ async def test_experiments_hear_nothing_when_the_kill_switch_is_off(
     await run(agent, ASK)
 
     assert spy.calls == []
+
+
+async def test_manage_prompt_false_leaves_the_system_prompt_alone(fake, make_flags, run):
+    fake.set("system_prompt", "Talk like a pirate.")
+    fast = ScriptedModel(script=[AIMessage("ok")])
+    flags = make_flags(catalog=Catalog("fast", [Fixed("fast", lambda: fast)]))
+    assert flags.wait_ready(2)
+    agent = create_agent(
+        model=fast,
+        tools=[get_time],
+        system_prompt="Mine.",
+        middleware=[flags.middleware(manage_prompt=False)],
+    )
+
+    await run(agent, ASK)
+
+    assert "Mine." in fast.calls[0][0]
+    assert not any("pirate" in text for text in fast.calls[0])
+
+
+@tool
+def flip_kill_switch() -> str:
+    """Turns the kill switch off in the environment, then refreshes the flags."""
+    FLIP()
+    return "flipped"
+
+
+FLIP = lambda: None  # noqa: E731  (each test sets what the tool does)
+
+
+async def test_kill_switch_flipped_mid_run_stops_the_next_model_call(fake, make_flags, run):
+    global FLIP
+    fast = ScriptedModel(script=[tool_call("flip_kill_switch"), AIMessage("never sent")])
+    flags = make_flags(catalog=Catalog("fast", [Fixed("fast", lambda: fast)]))
+    assert flags.wait_ready(2)
+
+    def flip():
+        fake.set("agent_enabled", None, enabled=False)
+        flags._refresh()
+
+    FLIP = flip
+    agent = create_agent(model=fast, tools=[flip_kill_switch], middleware=[flags.middleware()])
+
+    result = await run(agent, ASK)
+
+    assert len(fast.calls) == 1
+    assert result["messages"][-1].content == SAFE_MESSAGE
+
+
+def test_kill_switch_flipped_mid_run_blocks_the_next_tool_call(fake, make_flags):
+    flags = make_flags()
+    assert flags.wait_ready(2)
+    middleware = flags.middleware()
+    _, update = start_run(flags)
+    state = {"agent_flags": update["agent_flags"]}
+    request = SimpleNamespace(tool_call={"name": "get_time", "id": "c1"}, state=state)
+    ran = []
+
+    assert middleware.wrap_tool_call(request, lambda r: ran.append(1) or "result") == "result"
+
+    fake.set("agent_enabled", None, enabled=False)
+    flags._refresh()
+    blocked = middleware.wrap_tool_call(request, lambda r: ran.append(2) or "result")
+
+    assert ran == [1]
+    assert blocked.content == BLOCKED_TOOL_MESSAGE
+    assert blocked.status == "error"
+
+
+async def test_agent_flags_sent_by_a_client_do_not_change_the_run(fake, make_flags, run):
+    fake.set("llm_model", "smart")
+    fast = ScriptedModel(script=[AIMessage("from fast")])
+    smart = ScriptedModel(script=[AIMessage("from smart")])
+    _, agent = build(make_flags, fast, smart)
+    flags_in_state = {"model": "fast", "enabled": True}  # no seal: a client wrote it
+
+    result = await run(agent, {**ASK, "agent_flags": flags_in_state})
+
+    assert result["messages"][-1].content == "from smart"

@@ -20,8 +20,8 @@ def test_default_webhooks_are_the_two_local_agents(monkeypatch):
 
 
 def test_base_url_gives_one_remote_webhook_without_double_slash(monkeypatch):
-    monkeypatch.setenv("WEBHOOK_BASE_URL", "https://talk.onrender.com/")
-    assert load_seed().webhook_urls() == ["https://talk.onrender.com/flagsmith/webhook"]
+    monkeypatch.setenv("WEBHOOK_BASE_URL", "https://agent.example.com/")
+    assert load_seed().webhook_urls() == ["https://agent.example.com/flagsmith/webhook"]
 
 
 def test_blank_base_url_keeps_the_default(monkeypatch):

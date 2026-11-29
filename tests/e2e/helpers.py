@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import requests
@@ -75,7 +75,7 @@ def log_count(service: str, *needles: str, since: str | None = None) -> int:
 
 def log_now() -> str:
     """A `since` value for log_count: the current time in RFC 3339."""
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def ensure_variant(client: flipmod.Client, flag: str, key: str, value: str) -> int:
