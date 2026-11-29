@@ -5,6 +5,7 @@
 First release.
 
 - Python 3.11 or newer is now required. Python 3.10 reached end of life in October 2026.
+- Minimum versions are the oldest that pass the tests: `langchain-core>=1.2.9`, `langchain>=1.2.9`, `langgraph>=1.1.5`, `requests>=2.32.3`. CI runs the unit tests on these floors.
 - `AgentFlags` client: no network in the constructor, background refresh, `wait_ready`, `status`, `flush`, `close`.
 - `Catalog` with `Fixed` and `Open` entries. A flag value names the model. Keys stay in code.
 - `RunConfig` in the `agent_flags` state key: model, params, prompt, tools, kill switch, variants, source.
@@ -22,10 +23,9 @@ First release.
 - Upgrading drops the flags saved in in-flight checkpoints once (LFS015 "unsealed"). Those runs then read fresh flags.
 - Starter stack: `./start.sh` runs self-hosted Flagsmith, a seed job and two example agents.
 - `starter/flip.py` flips a flag from the terminal.
-- `examples/simulate.py` runs the `system_prompt` experiment.
 - Extras: `agent`, `langgraph`, `langchain`.
 - `py.typed` ships in the wheel and sdist, so `Typing :: Typed` holds.
-- The sdist omits `examples/`, `starter/`, `uv.lock`, Docker files, `.github/`, `deploy/`, `.env*`, `.flagsmith/`.
+- The sdist omits `examples/`, `starter/`, `uv.lock`, Docker files, `.github/`, `.env*`, `.flagsmith/`.
 - Kill switch: `agent_enabled` is checked at run start. Turning it off for the environment stops runs in flight before their next model or tool call. `route_if_disabled` still ends the graph early.
 - `agent_flags` in run state is signed. An edited copy is ignored and fresh flags are read.
 - LFS010 fires only for `agent_enabled` and expected tool flags. A deleted value flag uses its default silently.

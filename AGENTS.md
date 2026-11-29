@@ -25,7 +25,6 @@ curl -s localhost:8080/ask --data-urlencode "q=What can you do?"
 - `starter/seed.py`: creates project, flags, segment, webhooks, keys. Safe to rerun.
 - `starter/flip.py`: flips a flag. `starter/flagsmith_api.py` is its HTTP client.
 - `examples/create_agent_app/`, `examples/langgraph_app/`: the agents (ports 8080, 8081).
-- `examples/simulate.py`: Track 1 simulation.
 - `flagsmith_flags.txt`: every flag name. Commit it.
 - `docs/errors.md`: error codes and fixes.
 - `.flagsmith/keys.env`: secrets. Git ignores it. Never commit it.

@@ -2,6 +2,8 @@
 
 OPENAI_API_KEY (gpt-5-mini / gpt-5), else ANTHROPIC_API_KEY (claude-haiku-5-5 / claude-sonnet-5-5),
 else the echo model. The flag `llm_model` is `fast` or `smart`.
+FAST_MODEL / SMART_MODEL override the model names, e.g. for an OpenAI-compatible
+gateway set through OPENAI_BASE_URL.
 """
 
 from __future__ import annotations
@@ -29,8 +31,15 @@ def provider_label() -> str:
     p = provider()
     if p == "echo":
         return "echo model (no key set)"
-    fast, smart = MODELS[p]
+    fast, smart = _names(p)
     return f"{p} {fast} / {smart}"
+
+
+def _names(p: str) -> tuple[str, str]:
+    fast, smart = MODELS.get(p, ("fast", "smart"))
+    if p == "echo":
+        return fast, smart
+    return os.environ.get("FAST_MODEL") or fast, os.environ.get("SMART_MODEL") or smart
 
 
 def _builder(p: str, name: str):
@@ -59,7 +68,7 @@ def _params(p: str) -> Params:
 
 def build_catalog() -> Catalog:
     p = provider()
-    fast, smart = MODELS.get(p, ("fast", "smart"))
+    fast, smart = _names(p)
     return Catalog(
         default="fast",
         entries=[

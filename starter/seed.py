@@ -36,7 +36,7 @@ WEBHOOK_URLS = [
 
 
 def webhook_urls() -> list[str]:
-    """Webhook targets. WEBHOOK_BASE_URL (e.g. https://app.onrender.com) points them at one app."""
+    """Webhook targets. WEBHOOK_BASE_URL (e.g. https://agent.example.com) points them at one app."""
     base = os.environ.get("WEBHOOK_BASE_URL", "").strip().rstrip("/")
     return [f"{base}/flagsmith/webhook"] if base else list(WEBHOOK_URLS)
 

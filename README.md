@@ -1,5 +1,6 @@
 # langchain-flagsmith
 
+The Flagsmith integration for LangChain and LangGraph.
 Control a LangChain agent's model, prompt, tools and kill switch from Flagsmith flags. A flip reaches the running agent in seconds. No redeploy.
 Works with `create_agent` and hand-built LangGraph graphs.
 
@@ -12,34 +13,40 @@ Needs Docker, `curl` and [uv](https://docs.astral.sh/uv/). No account or model k
 ```bash
 git clone https://github.com/Jvxoq/langchain-flagsmith.git langchain-flagsmith && cd langchain-flagsmith
 ./start.sh
-curl -s localhost:8080/ask --data-urlencode "q=What can you do?"
+set -a; . .flagsmith/keys.env; set +a
+uv run --all-extras python examples/quickstart.py
 ```
 
-`./start.sh` starts Flagsmith, seeds it, starts two agents and prints a `READY` block (43 s on a fresh clone with images pulled).
-The reply shows the answer and the run's `config`. With no model key, an echo model answers `model=fast`.
+`./start.sh` starts Flagsmith, seeds it and prints a `READY` block (43 s on a fresh clone with images pulled).
+[`examples/quickstart.py`](examples/quickstart.py) is a `create_agent` agent with its model wrapped by `flags.wrap`. It answers every 2 seconds:
 
-Flip flags, then rerun the `curl`:
+```
+[echo model, no key set] model=fast prompt="" tools=
+```
+
+Leave it running. In a second terminal, switch the model:
 
 ```bash
 uv run --with requests python starter/flip.py llm_model smart
-uv run --with requests python starter/flip.py tool_get_time off
-uv run --with requests python starter/flip.py agent_enabled off
-uv run --with requests python starter/flip.py llm_model smart --segment beta
 ```
 
-These set `config.model` to `smart`, turn a tool off, trigger the kill switch, and set the `beta` segment override.
-You can also edit flags in `Development` at http://localhost:8000 with the `READY` login.
-The agent polls every 5 seconds, and the webhook refreshes it at once.
-For real models, set `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in `.env` (copy `.env.example`).
-Flag names are in `flagsmith_flags.txt`. Stop with `docker compose down`.
+Within 2 seconds the replies say `model=smart`. No restart. Now turn the agent off:
+
+```bash
+uv run --with requests python starter/flip.py agent_enabled off
+```
+
+The next reply is the safe answer, with no model call. Flip both back with `llm_model fast` and `agent_enabled on`.
+You can also edit flags in `Development` at http://localhost:8000 with the `READY` login. Flag names are in `flagsmith_flags.txt`.
+`./start.sh` also runs two full demo agents on ports 8080 and 8081 (see `examples/`). Stop everything with `docker compose down`.
 
 ## Use it in your agent
 
 ```bash
-pip install "langchain-flagsmith[agent]"
+pip install langchain-flagsmith
 ```
 
-Extras: `agent` for `create_agent`, `langgraph` for hand-built graphs, `langchain` for `flags.wrap` and `flags.model` only. Plain `pip install langchain-flagsmith` gives the core client.
+This installs `langchain-core`, so `flags.wrap` and `flags.model` work right away. Add `[langgraph]` for hand-built graphs, or `[agent]` to also install LangChain for `create_agent`.
 
 ### One line: wrap the model
 
@@ -140,30 +147,6 @@ See `examples/langgraph_app/server.py`.
 
 `GET /health` on each example agent returns `flags.status()`: `ready`, `source` (`network`, `lkg` or `fallback`), `last_refresh_age_s`, `missing_flags`, `sdk_version`. It never includes a key.
 Every warning and error has a code and a `fix:` last line. See [docs/errors.md](https://github.com/Jvxoq/langchain-flagsmith/blob/main/docs/errors.md).
-
-## Track 1 experiment
-
-Hypothesis: the `concise` prompt uses fewer tokens than `default` with no quality drop. Metrics: `llm_tokens` (lower is better), `llm_feedback` (higher is better).
-
-RESULT: tokens halve, with a small quality cost. One run, 200 simulated users, deepseek-v4.1-flash on the opencode endpoint, graded 1 to 5 by the same model against a reference answer:
-
-```
-variant     users   tokens  mean grade
-concise        96    20292        4.71
-control       104    42986        4.86
-```
-
-That is about 211 tokens per user against 413, and a 0.15 lower grade. One model-graded run is a signal, not proof.
-
-`examples/simulate.py` simulates users against the running stack. It sets up the `concise-prompt` experiment and 50/50 split itself (safe to rerun). Try it with no key:
-
-```bash
-uv sync --all-extras
-set -a; . .flagsmith/keys.env; set +a
-uv run python examples/simulate.py --fake --users 60
-```
-
-`--fake` uses the echo model and random grades. For a real run, set `SIM_API_KEY` (plus `SIM_BASE_URL`, `SIM_MODEL`) in `.env` and drop `--fake`. The run stops at `SIM_MAX_TOKENS` (default 300000).
 
 ## Development
 

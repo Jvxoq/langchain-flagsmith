@@ -88,6 +88,5 @@ Code: `src/langchain_flagsmith/adapters/`, `runconfig.py`, `catalog.py`, `guard.
 ## 8. Outside the local stack
 
 - **agent-slow :8082**: runs only with the `e2e` compose profile. It polls every 300 seconds, so e2e tests prove webhooks deliver a flip.
-- **Render** (`deploy/render.yaml`): Flagsmith on the free plan with Neon Postgres.
 - **CI** (`.github/workflows/ci.yml`): lint and unit tests, then `start.sh`, then e2e tests.
 - **Release** (`release.yml`): manual publish to PyPI or TestPyPI.

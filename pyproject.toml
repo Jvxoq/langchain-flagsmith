@@ -1,8 +1,8 @@
 [project]
 name = "langchain-flagsmith"
 version = "0.1.0"
-description = "Control a LangChain agent's model, prompt, tools and kill switch from Flagsmith flags."
-readme = "README.md"
+description = "Flagsmith integration for LangChain: control an agent's model, prompt, tools and kill switch from Flagsmith flags."
+readme = "PYPI.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
@@ -20,7 +20,8 @@ classifiers = [
 ]
 dependencies = [
     "flagsmith>=6.7,<7",
-    "requests>=2.31,<3",
+    "requests>=2.32.3,<3",
+    "langchain-core>=1.2.9,<2",
 ]
 
 [project.urls]
@@ -30,18 +31,18 @@ Issues = "https://github.com/Jvxoq/langchain-flagsmith/issues"
 Changelog = "https://github.com/Jvxoq/langchain-flagsmith/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-langchain = ["langchain-core>=0.3,<2"]
-langgraph = ["langgraph>=1.0,<2", "langchain-core>=0.3,<2"]
-agent = ["langchain>=1.0,<2", "langgraph>=1.0,<2", "typing-extensions>=4.7"]
+langchain = ["langchain-core>=1.2.9,<2"]
+langgraph = ["langgraph>=1.1.5,<2", "langchain-core>=1.2.9,<2"]
+agent = ["langchain>=1.2.9,<2", "langgraph>=1.1.5,<2", "typing-extensions>=4.7"]
 
 [dependency-groups]
 dev = [
     "pytest>=8,<10",
     "pytest-asyncio>=0.24,<2",
     "ruff>=0.8,<1",
-    "langchain-core>=0.3,<2",
-    "langchain>=1.0,<2",
-    "langgraph>=1.0,<2",
+    "langchain-core>=1.2.9,<2",
+    "langchain>=1.2.9,<2",
+    "langgraph>=1.1.5,<2",
     "langchain-openai>=0.3,<2",
 ]
 
@@ -73,7 +74,6 @@ exclude = [
     ".python-version",
     "start.sh",
     "starter",
-    "deploy",
     ".github",
     ".flagsmith",
     ".env*",
