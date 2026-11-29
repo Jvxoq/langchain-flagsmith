@@ -459,8 +459,9 @@ class AgentFlags(AdapterMethods):
         self._snapshot = snapshot
         self._last_refresh = _now()
         self._save_lkg(document)
-        self._ready.set()
+        # Warn before ready: wait_ready() callers then see the whole first refresh.
         self._warn_missing_flags()
+        self._ready.set()
 
     def _on_refresh_failed(self, exc: Exception) -> None:
         self._last_error = cause_text(exc)
