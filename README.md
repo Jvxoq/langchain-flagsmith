@@ -1,25 +1,88 @@
 # langchain-flagsmith
 
-The Flagsmith integration for LangChain and LangGraph.
-Control a LangChain agent's model, prompt, tools and kill switch from Flagsmith flags. A flip reaches the running agent on its next refresh. No redeploy.
-The refresh runs every 60 seconds by default. Set `refresh_interval=5`, or add the webhook, for seconds.
-Works with `create_agent` and hand-built LangGraph graphs.
+Control a LangChain or LangGraph agent from [Flagsmith](https://www.flagsmith.com/) feature flags.
+Flip a flag in the dashboard and the running agent follows it. No redeploy.
 
-**RunConfig** is the plain-values record one run uses: model, params, prompt, tools, kill switch, variants, source.
+One flag each for:
 
-## Quick start
+- **Model**: switch between models you list in code.
+- **Prompt**: replace the system prompt.
+- **Tools**: turn one tool on or off.
+- **Kill switch**: stop the agent with a safe answer.
 
-Needs Docker, `curl` and [uv](https://docs.astral.sh/uv/). No account or model key.
+Segments and percentage splits work too. Give beta users a bigger model, or A/B test a prompt.
+
+## Install
 
 ```bash
-git clone https://github.com/Jvxoq/langchain-flagsmith.git langchain-flagsmith && cd langchain-flagsmith
+pip install langchain-flagsmith
+```
+
+This is enough for `flags.wrap`. Add an extra for more:
+
+- `langchain-flagsmith[agent]` for `create_agent` middleware.
+- `langchain-flagsmith[langgraph]` for hand-built LangGraph graphs.
+
+## Use it
+
+Create one `AgentFlags` client, then wrap your chat model. The rest of your app stays the same.
+
+```python
+import os
+
+from langchain.agents import create_agent
+from langchain_openai import ChatOpenAI
+from langchain_flagsmith import AgentFlags, Catalog, Fixed
+
+flags = AgentFlags(
+    os.environ["FLAGSMITH_SERVER_KEY"],  # server-side key, starts with "ser."
+    catalog=Catalog(
+        default="fast",
+        entries=[
+            Fixed("fast", lambda: ChatOpenAI(model="gpt-4o-mini")),
+            Fixed("smart", lambda: ChatOpenAI(model="gpt-4o")),
+        ],
+    ),
+    refresh_interval=5,  # seconds between flag fetches. Default 60.
+)
+
+model = flags.wrap(ChatOpenAI(model="gpt-4o-mini"))
+agent = create_agent(model, tools=[search_web, fetch_web_pages], system_prompt="...")
+
+agent.invoke(
+    {"messages": [("user", "hi")]},
+    config={"configurable": {"user_id": "u1"}},
+)
+```
+
+The **catalog** is the list of models a flag may pick. A flag holds only a name like `smart`. The model and its key stay in your code.
+
+On every model call, the wrapper reads these flags:
+
+| Flag | What it does |
+|---|---|
+| `agent_enabled` | Off: the agent returns a safe answer and makes no model call. |
+| `llm_model` | Picks a model from the catalog by name. An unknown name keeps the default. |
+| `llm_params` | JSON settings like `{"temperature": 0.2}`. Only settings the catalog allows get through. |
+| `system_prompt` | Replaces the system prompt. |
+| `tool_<name>` | Off: hides that tool, e.g. `tool_get_time`. The tool never runs. |
+
+With no flags set, the model gets the exact same request as without the wrapper.
+It works with `invoke`, `stream`, async, `batch` and `with_structured_output`.
+
+## Try it locally in 2 minutes
+
+You need Docker, `curl` and [uv](https://docs.astral.sh/uv/). No Flagsmith account or model key.
+
+```bash
+git clone https://github.com/Jvxoq/langchain-flagsmith.git && cd langchain-flagsmith
 ./start.sh
 set -a; . .flagsmith/keys.env; set +a
 uv run --all-extras python examples/quickstart.py
 ```
 
-`./start.sh` starts Flagsmith, seeds it and prints a `READY` block (43 s on a fresh clone with images pulled).
-[`examples/quickstart.py`](examples/quickstart.py) is a `create_agent` agent with its model wrapped by `flags.wrap`. It answers every 2 seconds:
+`./start.sh` runs Flagsmith on your machine and fills it with demo flags.
+The quickstart agent answers every 2 seconds:
 
 ```
 [echo model, no key set] model=fast prompt="" tools=
@@ -31,124 +94,74 @@ Leave it running. In a second terminal, switch the model:
 uv run --with requests python starter/flip.py llm_model smart
 ```
 
-Within 2 seconds the replies say `model=smart`. No restart. Now turn the agent off:
+Within 2 seconds the replies say `model=smart`. Now turn the agent off:
 
 ```bash
 uv run --with requests python starter/flip.py agent_enabled off
 ```
 
-The next reply is the safe answer, with no model call. Flip both back with `llm_model fast` and `agent_enabled on`.
-You can also edit flags in `Development` at http://localhost:8000 with the `READY` login. Flag names are in `flagsmith_flags.txt`.
-`./start.sh` also runs two full demo agents on ports 8080 and 8081 (see `examples/`). Stop everything with `docker compose down`.
+The next reply is the safe answer. Flip back with `llm_model fast` and `agent_enabled on`.
 
-## Use it in your agent
+You can also flip flags in the dashboard at http://localhost:8000. The login is in the `READY` block that `./start.sh` prints.
+It also runs two full demo agents on ports 8080 and 8081. Stop everything with `docker compose down`.
 
-```bash
-pip install langchain-flagsmith
-```
+## Target users
 
-This installs `langchain-core`, so `flags.wrap` and `flags.model` work right away. Add `[langgraph]` for hand-built graphs, or `[agent]` to also install LangChain for `create_agent`.
-
-### One line: wrap the model
-
-`flags.wrap(model)` returns a chat model that reads the flags on every call. Wrap the model where you build it. Leave the rest of the app as it is.
+Pass a `user_id` and traits, and Flagsmith picks the values for that user.
 
 ```python
-model = flags.wrap(ChatOpenAI(model="gpt-4o-mini"))
-agent = create_agent(model, tools=[search_web, fetch_web_pages], system_prompt="...")
-agent.invoke({"messages": [("user", "hi")]}, config={"configurable": {"user_id": "u1"}})
+config={"configurable": {"user_id": "u1", "traits": {"role": "beta"}}}
 ```
 
-Per call, it applies these flags:
+- **Segments**: the demo segment `beta` (`role = beta`) gets `llm_model = smart`.
+- **Percentage splits**: `flip.py system_prompt concise=50` sends half the users the `concise` prompt. The same user always gets the same value.
+- **One agent only**: the traits `agent_name` and `langgraph_node` are set for you, so a segment can target one agent.
 
-- `llm_model` picks a model from the catalog. A name the catalog does not list keeps the default (LFS011). With no catalog the flag is ignored (LFS016), so a flag can never point the agent at a model the code did not list.
-- `llm_params` sets the settings the catalog entry's `params` schema allows, e.g. `temperature`. It beats the app's own `.bind()`. A URL, a key or a wrong type is dropped (LFS011).
-- `system_prompt` replaces the call's system message, from a hard-coded string, a prompt template or middleware.
-- `tool_<name>` off hides the tool from the model and drops any call to it from the reply, so the tool never runs.
-- `agent_enabled` off returns the safe answer with no model call.
+Build `configurable` on your server from your own login. Never pass a caller's `configurable` through. If you do, a caller can pick their own `user_id` and get beta access.
+On LangGraph Server, the logged-in user always wins over a caller's `user_id`.
 
-With no flags set, the request on the wire is the same as without the wrapper. It works with `invoke`, `stream`, their async forms, `batch`, `with_structured_output`, the Responses API and `init_chat_model(..., configurable_fields=...)`.
-The user comes from the logged-in server user, then the runtime `context`, then `configurable.user_id`. The LangGraph node and the agent's `name` go in as traits `langgraph_node` and `agent_name`, so a segment can target one agent.
+## Other ways to plug in
 
-If the app reads its own `configurable` values, `flags.wrap_graph(graph, configurable=lambda run: {"model": run.model})` sets them per run from flags. A `None` value keeps the app's own value. On LangGraph Server the logged-in user wins over a caller's `user_id` here too.
-
-Known limits are in [docs/limitations.md](https://github.com/Jvxoq/langchain-flagsmith/blob/main/docs/limitations.md).
-
-### Middleware and graph hooks
+**`create_agent` middleware.** Use this when you want `flagsmith.*` keys in your traces.
 
 ```python
-import os
-
-from langchain.agents import create_agent
-from langchain_flagsmith import AgentFlags, Catalog, Fixed
-from langchain_flagsmith.testing import EchoChatModel
-
-flags = AgentFlags(
-    os.environ["FLAGSMITH_SERVER_KEY"],  # starts with "ser."
-    api_url="http://localhost:8000/api/v1/",
-    catalog=Catalog(
-        default="fast",  # swap in real chat models
-        entries=[
-            Fixed("fast", lambda: EchoChatModel(model_name="fast")),
-            Fixed("smart", lambda: EchoChatModel(model_name="smart")),
-        ],
-    ),
-)
-agent = create_agent(EchoChatModel(model_name="fast"), tools=[], middleware=[flags.middleware()])
-
-flags.wait_ready(10)
-out = agent.invoke(
-    {"messages": [("user", "hi")]},
-    config={"configurable": {"user_id": "u1", "traits": {"role": "beta"}}},
-)
-print(out["messages"][-1].content)
+agent = create_agent(model, tools=tools, middleware=[flags.middleware()])
 ```
 
-Run it against the starter after `set -a; . .flagsmith/keys.env; set +a`. A full app is in `examples/create_agent_app/server.py`.
-User id and traits pick segments and splits. On an authenticated LangGraph server, the logged-in user wins over a caller's `user_id`.
-Build `configurable` on your server from your own login. Never pass a caller's `configurable` through, or the caller picks their own `user_id` and `traits`.
-The RunConfig lands in the `agent_flags` state key, signed with a key derived from the server key. An edited copy logs LFS015 and is ignored.
+**Hand-built LangGraph graph.** Add `agent_flags: NotRequired[dict]` to your state, then:
 
-For a hand-built LangGraph graph, add `agent_flags: NotRequired[dict]` to your state and use:
+- Add `flags.node` as the first node. It loads the flags for this run.
+- Add `flags.route_if_disabled` as the next edge. It ends the run when the kill switch is off.
+- In your model node, use `flags.model(state, default)` and `flags.allowed_tools(state, tools)`.
+- Block off tools with `ToolNode(tools, wrap_tool_call=flags.tool_guard, awrap_tool_call=flags.atool_guard)`.
 
-- `flags.node` as the first node. It loads the RunConfig.
-- `flags.route_if_disabled` as the next edge. It ends the run when the kill switch is off.
-- `flags.model(state, default)` and `flags.allowed_tools(state, tools)` in your model node.
-- `ToolNode(tools, wrap_tool_call=flags.tool_guard, awrap_tool_call=flags.atool_guard)` to block disabled tools.
+**App settings from flags.** If your graph reads its own `configurable` values, `flags.wrap_graph` sets them per run:
 
-See `examples/langgraph_app/server.py`.
+```python
+graph = flags.wrap_graph(graph, configurable=lambda run: {"model": run.model})
+```
 
-## How Flagsmith is used
+Full apps: [`examples/create_agent_app`](https://github.com/Jvxoq/langchain-flagsmith/tree/main/examples/create_agent_app) and [`examples/langgraph_app`](https://github.com/Jvxoq/langchain-flagsmith/tree/main/examples/langgraph_app).
 
-| Flag | Controls |
-|---|---|
-| `agent_enabled` | Kill switch. Checked at run start. |
-| `llm_model` | Catalog entry (`fast` or `smart`). |
-| `llm_params` | JSON model params, e.g. temperature. |
-| `system_prompt` | System prompt. Variant `concise` is the experiment. |
-| `tool_<name>` | One flag per tool, e.g. `tool_get_time`. Off removes the tool. |
-| `gateway_ready` | Prerequisite of `llm_model`. |
+## Faster updates, experiments and health
 
-- **Kill switch.** Turning `agent_enabled` off also stops runs in flight. The next model call returns the safe answer and the next tool call is blocked. `route_if_disabled` still ends the graph early.
-- **Segments.** Segment `beta` (`role = beta`) sets `llm_model` to `smart`. Pass `role` as a trait.
-- **Percentage splits.** Give a flag a multivariate variant, e.g. `uv run --with requests python starter/flip.py system_prompt concise=50`. A user id always gets the same value. `config.variants` names it.
-- **Experiments.** `AgentFlags(experiments=True)` sends exposures, `llm_tokens` and `llm_latency_ms` with the user id and traits, so use an opaque id, not an email. `flags.track_feedback(user, 1)` sends thumbs up (`0` is down). Results show on Flagsmith's Experiments page.
-- **Webhook.** Flagsmith calls `POST /flagsmith/webhook`. Pass the body and `X-Flagsmith-Signature` header to `flags.handle_webhook`.
-- **Self-hosted.** `docker-compose.yml` runs the official Flagsmith image and Postgres.
+- **Webhook**: Flagsmith calls your `POST /flagsmith/webhook`. Pass the body and the `X-Flagsmith-Signature` header to `flags.handle_webhook`. The agent then refreshes at once.
+- **Experiments**: `AgentFlags(experiments=True)` sends which variant each user saw, plus tokens and latency. `flags.track_feedback(user, 1)` sends a thumbs up (`0` is down). Send an opaque user id, not an email.
+- **Health**: `flags.status()` says if flags are loaded and where they came from: the network, the restart file, or the defaults. It never includes a key.
+- **Flagsmith down**: the agent keeps its last flags. After a restart it loads them from a local file.
 
-## Rules and warnings
+## Rules
 
-- **Keys never go in flags.** Values are names and plain settings. The catalog maps a name like `smart` to a model built in code.
-- **Commit `flagsmith_flags.txt`.** The seed script writes it.
-- **Do not delete flags with the `agent` tag.** Open-source Flagsmith allows API deletes. Deleting `agent_enabled` or a tool flag logs LFS010. Deleting a value flag such as `llm_model` is silent and the run uses its default.
-- **Dashboard overrides beat prerequisites.** `llm_model` depends on `gateway_ready`. The seed adds it after the `beta` override, so it wins. A later dashboard override wins over it.
-- The server key starts with `ser.`. A client-side key fails with LFS004. Messages show `ser.****`.
+- **Never put keys in flags.** A flag holds a name or a plain setting. The catalog maps the name to a model in code.
+- **Use the server key.** It starts with `ser.`. A client-side key fails on the first fetch.
+- **Commit `flagsmith_flags.txt`.** The seed script writes it. It lists every flag name.
+- **Do not delete the flags tagged `agent`.** Deleting `agent_enabled` or a tool flag logs a warning. Deleting a value flag like `llm_model` is silent, and the agent uses its default.
 
-## Status and errors
+Every warning and error has a code like `LFS010` and a `fix:` line. See [docs/errors.md](https://github.com/Jvxoq/langchain-flagsmith/blob/main/docs/errors.md).
 
-`GET /health` on each example agent returns `flags.status()`: `ready`, `source` (`network`, `lkg` or `fallback`), `last_refresh_age_s`, `missing_flags`, `sdk_version`. It never includes a key.
-Every warning and error has a code and a `fix:` last line. See [docs/errors.md](https://github.com/Jvxoq/langchain-flagsmith/blob/main/docs/errors.md).
+## More
 
-## Development
-
-[CONTRIBUTING.md](https://github.com/Jvxoq/langchain-flagsmith/blob/main/CONTRIBUTING.md). Coding agents: [AGENTS.md](https://github.com/Jvxoq/langchain-flagsmith/blob/main/AGENTS.md). Changes: [CHANGELOG.md](https://github.com/Jvxoq/langchain-flagsmith/blob/main/CHANGELOG.md).
+- [Known limits](https://github.com/Jvxoq/langchain-flagsmith/blob/main/docs/limitations.md)
+- [Architecture](https://github.com/Jvxoq/langchain-flagsmith/blob/main/docs/architecture.md)
+- [Contributing](https://github.com/Jvxoq/langchain-flagsmith/blob/main/CONTRIBUTING.md) and [AGENTS.md](https://github.com/Jvxoq/langchain-flagsmith/blob/main/AGENTS.md) for coding agents
+- [Changelog](https://github.com/Jvxoq/langchain-flagsmith/blob/main/CHANGELOG.md)
